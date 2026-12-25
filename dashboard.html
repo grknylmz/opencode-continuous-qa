@@ -5,8 +5,8 @@
 *{box-sizing:border-box}body{margin:0;color:#163332;background:#eff3f2;font:14px/1.5 system-ui}header{background:#102e2e;color:white;padding:16px 22px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}strong{font-size:17px}small{font-size:12px;letter-spacing:.07em;color:#567473}header small{color:#badfd2;flex:1}
 main{display:grid;grid-template-columns:minmax(255px,31%) 1fr;gap:14px;padding:14px}article,section{background:white;border:1px solid #d5e0dc;border-radius:13px;overflow:hidden}article{padding:18px}h2{font-size:21px;margin:6px 0 10px}p{overflow-wrap:anywhere;margin:6px 0 14px}button{background:#ecf3f1;color:#14473f;padding:9px 14px;border:0;border-radius:8px;font-weight:600;cursor:pointer}button:first-of-type{background:#b4f2c5}button:disabled{opacity:.5;cursor:default}
 #metrics,#results,#actions{font:13px/1.6 system-ui}#metrics{font-variant-numeric:tabular-nums}#detail,#cause{max-height:150px;overflow:auto}#patch{background:#f3f6f5;padding:14px;max-height:500px;overflow:auto}#review{padding:18px}#review img{max-height:440px;object-fit:contain;background:#f4f6f4;border-radius:8px}#review p{white-space:pre-line}#bank{overflow-wrap:anywhere}#delivery{white-space:pre-line}textarea{resize:vertical}
-section>div{padding:12px 18px;border-bottom:1px solid #e0e6e4}iframe{display:block;width:100%;height:64vh;border:0}hr{border:0;border-bottom:1px solid #e0e6e4;margin:16px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}input,textarea{width:100%;margin:4px 0 9px;padding:8px;box-sizing:border-box;font:inherit;border:1px solid #becac8;border-radius:6px}details{padding:10px 0}summary{cursor:pointer;font-weight:600}img{width:49%;vertical-align:top}
-@media(max-width:740px){main{grid-template-columns:1fr}iframe{height:570px}header{gap:7px}article{order:2}}
+section>div{padding:12px 18px;border-bottom:1px solid #e0e6e4}#stage{padding:0;overflow:hidden;position:relative}iframe{display:block;width:1100px;height:760px;border:0;transform-origin:0 0}hr{border:0;border-bottom:1px solid #e0e6e4;margin:16px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}input,textarea{width:100%;margin:4px 0 9px;padding:8px;box-sizing:border-box;font:inherit;border:1px solid #becac8;border-radius:6px}details{padding:10px 0}summary{cursor:pointer;font-weight:600}img{width:49%;vertical-align:top}
+@media(max-width:740px){main{grid-template-columns:1fr}header{gap:7px}article{order:2}}
 </style>
 <header><strong>Engineering team</strong><small id="project"></small>
 <button data-action="team">Start team</button><button data-action="start">Start QA</button><button data-action="pause">Pause</button><button data-action="resume">Resume</button><button data-action="finish">Finish and merge</button><button data-action="stop">Stop</button></header>
@@ -20,13 +20,16 @@ section>div{padding:12px 18px;border-bottom:1px solid #e0e6e4}iframe{display:blo
 <p id="scheduled"></p><small>CHECKS</small><pre id="results"></pre>
 <p id="suite"></p><hr><small>NEXT CASE</small><p id="next"></p><details><summary>Visual review</summary><p id="visual"></p></details>
 <details><summary>Evidence folder</summary><p id="path"></p><p id="bank"></p></details>
-</article><section><div id="status">Live browser</div><iframe title="Local QA test" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" srcdoc="<body style='margin:12%;color:#184437;font:18px system-ui'>Select Start team for continuous engineering.<p>Start QA runs focused checks only.</p><p style='font-size:14px'>Use synthetic data. Code excerpts and screenshots will go to the selected model. Work continues while OpenCode Desktop is open. Keep this tab open to watch live tests.</p></body>"></iframe>
+</article><section><div id="status">Live browser</div><div id="stage"><iframe title="Local QA test" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" srcdoc="<body style='margin:12%;color:#184437;font:26px system-ui'>Select Start team for continuous engineering.<p>Start QA runs focused checks only.</p><p style='font-size:20px'>Use synthetic data. Code excerpts and screenshots will go to the selected model. Work continues while OpenCode Desktop is open. Keep this tab open to watch live tests.</p></body>"></iframe></div>
 <div id="review" hidden><strong id="reviewTitle">Verified change</strong><p id="cause"></p><img alt="Before" id="before"> <img alt="After" id="after"><details id="mobile" hidden><summary>Mobile layout · before and after</summary><img alt="Mobile before" id="mobileBefore"> <img alt="Mobile after" id="mobileAfter"></details><pre id="patch"></pre></div>
 </section></main>
 <script>
 const $=id=>document.getElementById(id),frame=document.querySelector('iframe')
 const write=(k,v)=>$(k).textContent=v||''
 const key=location.hash.slice(1)
+// Live tests use the same page size as the independent Chromium run.
+const fit=()=>{const w=$('stage').clientWidth;if(!w)return;frame.style.transform='scale('+w/1100+')';$('stage').style.height=Math.round(760*w/1100)+'px'}
+new ResizeObserver(fit).observe($('stage').parentElement);fit()
 let initialized=false,current='',last='',busy=false
 async function update(action='pulse'){
  if(busy&&action==='pulse')return
@@ -60,7 +63,7 @@ async function update(action='pulse'){
   write('status',s.other?'Another window owns this run':s.request?.ready?(s.mode==='team'&&!s.requireFocus?'Desktop replay received · Comparing assertions':'Keep the test visible for verification'):'Live browser · Screenshots from independent Chromium replay')
   if(s.request&&s.request.id!==current){current=s.request.id;frame.removeAttribute('srcdoc');frame.src=s.request.url}
   const folder=s.patch?s.run:s.teamRun
-  frame.hidden=!!folder&&!s.request&&!current
+  $('stage').hidden=!!folder&&!s.request&&!current;fit()
   $('review').hidden=!folder
   if(!folder)last=''
   if(folder===last&&folder&&!s.patch)write('reviewTitle','Last verified team patch')

@@ -1,6 +1,6 @@
 # Project settings and evidence
 
-Run `oc-qa status` in your project to find its local data directory. The folder name is derived from the real project path. Stop the worker before editing `profile.json` in that directory. If no profile exists, create a JSON object and choose a model in Desktop before starting. Keep the existing fields when adding settings. A project does not need a checked-in configuration file.
+Run `oc-qa status` in your project to find its local data directory. The folder name is derived from the real project path. Stop the worker before editing `profile.json` in that directory. Keep the existing fields when adding settings. A project does not need a checked-in configuration file.
 
 ## Select a project type
 
@@ -29,6 +29,36 @@ The runner looks for Node's built-in tests under `test/` and `tests/` with names
 
 The example assumes your server reads the port from its first argument. Bind to `127.0.0.1`. The runner replaces `{port}` with an available port. Enabling `dependencies` clones a local `node_modules` into disposable workspaces on supported volumes. It does not install dependencies for you.
 
+### Large web application
+
+```json
+{
+  "serve": ["node", "scripts/start-e2e.mjs", "--port", "{port}"],
+  "services": [["node", "tests/fixtures/model-server.mjs"]],
+  "env": {"MODEL_PORT": "{port2}", "MODEL_URL": "http://127.0.0.1:{port2}/v1"},
+  "health": "/api/ready",
+  "login": {"path": "/api/test/auth", "headers": {"x-test-auth": "local"}, "body": {"role": "admin"}},
+  "test": [["node", "node_modules/typescript/bin/tsc", "--noEmit"], ["node", "node_modules/vitest/vitest.mjs", "run", "tests/chat"]],
+  "reuse": true, "complete": true, "dependencies": true, "loopback": true,
+  "clean": [".next"],
+  "startSeconds": 420, "stepSeconds": 15,
+  "notes": "Answers come from a local fixture model. No external systems exist."
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `reuse` | Keep sandboxed servers warm across checks and rounds. Records persist, so tests create distinct ones with `{unique}`. |
+| `complete` | Copy every tracked file except environment files and keys. Files that contain credentials run in the sandbox but are never sent to a model or edited. |
+| `env`, `services` | Environment for the server, and helper processes started before it. `{port}`, `{port2}` and `{port3}` are free ports. |
+| `login` | A local test endpoint that returns session cookies, as `Set-Cookie` or a `cookies` array. Use test accounts only. |
+| `loopback` | Let sandboxed processes connect to each other on localhost. Ports already used by other software stay blocked. The internet is always blocked. |
+| `clean` | Build caches to delete before each server start. |
+| `startSeconds`, `stepSeconds` | Time limits for server start and for a single test step. |
+| `test` | One argument array, or a list of them. All must pass on your unmodified code. |
+| `notes` | Facts about the test environment for every agent, such as what is simulated or missing. |
+| `scope` | Directories to work in. By default the coordinator chooses them from your focus. |
+
 ### Command-line application
 
 ```json
@@ -44,25 +74,26 @@ For a library with no generated CLI cases, omit `command`. To measure performanc
 
 | Profile field | Default | Meaning |
 | --- | --- | --- |
-| `model` | Selected in OpenCode | Provider and model ID in `provider/model` format. |
-| `visionModel` | Same as `model` | Optional model for calls with images. |
-| `focus` | Empty | Project priority. Set this in **Run settings** before starting. |
-| `dailyCalls` | 40 | Worker model invocations per UTC day. Retries count. Dashboard range is 1–500. |
-| `intervalSeconds` | 300 | Base interval. The dashboard accepts half-minute steps from 0.5 to 1,440 minutes. |
-| `runSeconds` | 600 | Active time limit per round. Time waiting for focus is excluded. |
+| `model` | None | Taken from the session where you run `/qa-live`, with its variant. Set at every start. |
+| `focus` | None | Required at every start. Every agent receives it. |
+| `target` | Checked-out branch | Local branch that receives verified fixes. |
+| `deliver` | true | Set to false to produce patches without a branch or merge. |
+| `runSeconds` | 7200 | Watchdog for a single round. Time waiting for focus is excluded. |
+| `modelSeconds` | 900 | Time limit for one model call. |
 | `requireFocus` | false | Set to true to require a visible dashboard for all team replays. A completed Desktop replay can otherwise be checked in the background. |
 | `keepRuns` | 12 | Recent run directories to retain, plus the active verified team patch. |
 
-The counter resets at UTC midnight. An exhausted budget suspends continuous work. When the task queue is empty, quiet rounds increase the delay up to 16 times the base interval. A source change can wake the loop earlier. A new source snapshot or changed test setup starts a new baseline. A changed priority invalidates queued assignments. The worker retries some transient model failures up to twice. An open dashboard connection supervises it. Recovery restarts from saved work and may repeat an unfinished test or spend another model call.
+The dashboard counts model calls for information. There is no cap. Rounds run back to back. A new source snapshot keeps the saved tests and tasks when the project uses a branch, and starts a new baseline otherwise. A changed focus replaces the task list. The worker retries transient model failures up to twice, then waits between 5 seconds and 5 minutes. Recovery restarts from saved work and may repeat an unfinished test or spend another model call.
 
 ## Read the evidence
 
-`oc-qa status` prints the project state as JSON. Look at `mode`, `phase`, `live`, `detail`, `nextRun` and `teamPatch`. A project can be enabled with no live worker while disconnected. Use Stop to disable the loop.
+`oc-qa status` prints the project state as JSON. Look at `mode`, `phase`, `live`, `detail`, `nextRun` and `teamPatch`. A project can be enabled with no live worker while Desktop is closed. Use Stop to disable the loop.
 
 | Result | Meaning |
 | --- | --- |
 | Verified | A new patch passed checks and independent review. |
 | Passed | The scenario passed. No change was accepted in this round. |
+| Merged | The final check passed and your local branch now contains the fixes. |
 | Covered | The team found no distinct case or measurable change to pursue this round. |
 | Blocked | Inspect the error. A failing check, missing configuration, model problem or resource limit can block a round. |
 
@@ -79,4 +110,4 @@ To check a specific older patch, run `oc-qa replay /absolute/path/to/run-folder`
 
 ## Scope
 
-Browser cases support single-page interactions, CSS selectors, form input, clicks and DOM assertions. Authentication, navigation across pages, external services, WebSockets and browser permissions can require a local demo or adapter. Architecture checks parse supported JS and TS modules up to 500 KB. Visual checks use a 390 × 844 phone viewport. Automated checks cannot assess every aspect of design, accessibility or performance.
+Browser cases support navigation across local pages, CSS selectors with visible text, form input, clicks and DOM assertions. File uploads, downloads, external services and browser permissions are not supported. Sign-in needs a local test endpoint. In a Git repository the team tests committed code, not uncommitted edits. Architecture checks parse supported JS and TS modules up to 500 KB. Visual checks use a 390 × 844 phone viewport. Automated checks cannot assess every aspect of design, accessibility or performance.

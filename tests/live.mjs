@@ -17,23 +17,18 @@ async function until(test,label,max=90000){
   }
   console.log('PASS',label)
 }
-const url=qa('dashboard',model).url
+const url=qa('dashboard',model,'Reported regressions').url
 const browser=await chromium.launch()
 try{
  const page=await browser.newPage({viewport:{width:1290,height:920}})
- await page.addInitScript(()=>{document.hasFocus=()=>window.simulatedFocus===true})
  await page.goto(url)
  await page.locator('#mode').filter({hasText:/OFF|STOPPED/}).waitFor()
  const click=label=>page.getByRole('button',{name:label,exact:true}).click()
  await click('Start QA')
 
- await until(()=>state().phase==='Waiting for focus','simulated focus loss reaches checkpoint',50000).catch(e=>{if(state().phase!=='Verified')throw e})
- await wait(2500)
- assert.equal(state().phase,'Waiting for focus')
-
+ await until(()=>state().phase==='Running','a test runs without focus')
  await click('Pause')
  await until(()=>!qa('status').live&&qa('status').mode==='paused','pause cancels running work')
- await page.evaluate(()=>window.simulatedFocus=true)
  await click('Resume')
  await until(()=>qa('status').live,'resume starts one worker')
  await until(()=>['Verified','Blocked','Passed'].includes(state().phase),'finished verification')

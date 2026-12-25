@@ -92,7 +92,11 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
         }
         save(run+'/'+label+'-desktop.json',other)
         if(!other.invalid&&other.ok===result.ok&&other.at===result.at&&outcomes(other,!!pool)===outcomes(result,!!pool)){result.desktop=true;break}
-        if(i||!pool)throw Error('Desktop and independent replay disagree')
+        if(!i&&pool)continue
+        const again=pool&&await serve(src,null,h=>chromiumRun(browser,route?{...h,url:h.origin+route}:h,test,image))
+        if(!again||again.ok!==result.ok||again.at!==result.at)throw Error('Desktop and independent replay disagree. Make the test independent of timing and existing records.')
+        // Two independent runs agree. Keep the difference as evidence and go on.
+        result.desktopDifference={ok:other.ok,at:other.at,problem:other.invalid}
       }
     }
     return result

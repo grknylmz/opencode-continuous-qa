@@ -3,7 +3,7 @@
 [![macOS tests](https://github.com/grknylmz/opencode-continuous-qa/actions/workflows/test.yml/badge.svg)](https://github.com/grknylmz/opencode-continuous-qa/actions/workflows/test.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-14624b.svg)](LICENSE)
 
-An independent plugin for **OpenCode Desktop on macOS**. Give the team a goal, start it once, and review its work as a cumulative Git patch. Eight specialist agents plan tests, reproduce failures, inspect mobile screenshots and propose changes. The runner works in disposable copies. It leaves your project files and Git history alone.
+An independent plugin for **OpenCode Desktop on macOS**. Give the team a focus and start it once. Eight specialist agents explore your running app, write tests, reproduce failures, inspect screenshots and fix what is broken, round after round, for as long as OpenCode Desktop is open. Verified fixes collect on a separate local branch and merge into your branch when the list is done. Nothing is pushed.
 
 [Install](#install) · [Try the demo](#try-the-demo) · [Review a patch](#review-a-patch) · [How it works](#how-it-works) · [Project settings](docs/configuration.md) · [Troubleshooting](#troubleshooting)
 
@@ -25,7 +25,7 @@ The installer stages the locked npm dependencies and Playwright Chromium, instal
 Open a new local project session in Desktop. If the command list is cached, restart Desktop after saving other work. Installation makes the plugin available globally for your user. **Start team** enables continuous work only in the project you select.
 
 > [!IMPORTANT]
-> Use trusted projects with synthetic data. Your selected model provider receives source excerpts, test results and screenshots. Model calls can incur charges. The plugin never merges, pushes or deploys a patch. Read [Security and data handling](SECURITY.md) before running it on sensitive code.
+> Use trusted projects with synthetic data. Your selected model provider receives source excerpts, test results and screenshots. Model calls can incur charges. **There is no limit on model calls.** Work continues until you select Pause or Stop, or close Desktop. The plugin merges verified fixes into the local branch you have checked out. It never pushes or deploys. Read [Security and data handling](SECURITY.md) before running it on sensitive code.
 
 ## Try the demo
 
@@ -38,49 +38,55 @@ cd "$demo"
 printf 'Open this directory in OpenCode Desktop\n%s\n' "$PWD"
 ```
 
-1. Open that directory in Desktop, choose a model with image input and send **`/qa-live`**. Open the returned loopback URL in the built-in browser if the tab does not open automatically.
-2. Check the project name and model. Under **Run settings**, set the interval to one minute for the demo. Try this priority.
-   > Reproduce one reported defect per round. Start with the price of three prints. Then check Reset after invalid input and the delivery fee. Once the workflows pass, improve mobile layout, duplicate pricing logic and startup work.
-3. Click **Start team** once. Leave the dashboard open. The live frame exercises the primary case. The runner compares each assertion with a second run in Chromium, which supplies the screenshots. Select the dashboard tab if it says **Waiting for focus**.
-4. Watch **Work plan**, **Measurements** and **Checks**. For the pricing bug, three prints should change from €24 to €36 while one print stays €12. The team can accept a patch, reject it, or add coverage without changing code.
-5. Click **Stop** before closing the dashboard to disable future runs. **Pause** and **Resume** preserve verified progress. The previous patch remains available even if a later round fails.
+1. Open that directory in Desktop, choose a model with image input and send **`/qa-live`** followed by what the team should focus on.
+   > /qa-live Reproduce one reported defect per round. Start with the price of three prints. Then check Reset after invalid input and the delivery fee. Once the workflows pass, improve mobile layout, duplicate pricing logic and startup work.
+2. The dashboard shows the model of the session where you sent the command, and your focus. To use another model, change it in the session and run `/qa-live` again.
+3. Click **Start team** once. The live frame exercises the primary case. The runner compares each assertion with a second run in Chromium, which supplies the screenshots. You can close the tab. Work continues in Chromium while Desktop is open.
+4. Watch **Work plan**, **Fixes** and **Checks**. For the pricing bug, three prints should change from €24 to €36 while one print stays €12. The team can accept a fix, reject it, or add coverage without changing code.
+5. **Pause** and **Resume** preserve verified progress. **Finish and merge** checks and merges the fixes after the current round. **Stop** ends the run.
 
 In this demo run, the review panel shows the same three-print order before and after the fix. The only change in this round was the quantity calculation.
 
 ![Verified print estimator patch with the original €24 total and corrected €36 total](docs/print-studio.png)
 
-## Review a patch
+## Where fixes go
 
-Run these commands from the same project directory. A verified team patch must exist first.
+In a Git repository the team works in its own worktree on a branch named `continuous-qa/<focus>`. Your checkout is not touched while it works.
+
+- Each verified fix is one commit by `Continuous QA`.
+- New commits on your branch are merged into the fix branch between rounds. An agent resolves conflicts from both versions and the reason for each fix. All saved checks and the project tests must pass afterwards. After three failed attempts the newest project code wins, and any fix that no longer works returns to the task list.
+- When no task is queued and two rounds in a row fixed nothing, or when you select **Finish and merge**, the complete result is checked once more and your branch moves forward to it.
+- Uncommitted edits are never stashed or overwritten. If they touch the same files, the merge waits and retries after you commit them.
+- The team then continues within the same focus on a new branch.
+
+The receiving branch is the one checked out in the project folder, usually `main`. Set `"target"` in the project profile to choose another, or `"deliver": false` to only produce patches. Folders without their own Git repository always produce patches.
 
 ```sh
 oc-qa status
 oc-qa replay
-patch_path="$(oc-qa status | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).teamPatch')"
-git apply --stat "$patch_path"
-git apply --check "$patch_path"
+git log --oneline main..continuous-qa/your-focus
 ```
 
-Inspect the diff in Desktop or open the file printed by `oc-qa status`. Replay checks the source snapshot and the saved evidence, rebuilds the patch independently, runs the retained cases twice and runs the configured project tests. Apply **only the latest cumulative patch** if you decide to integrate it. Each accepted patch includes earlier fixes against the same starting snapshot. Applying a patch changes that snapshot.
+Replay rebuilds the latest verified fix from the commit it was based on and repeats its checks without model calls.
 
 ## How it works
 
 | Role | Decision or evidence |
 | --- | --- |
-| Coordinator | Selects a documented workflow and saves the remaining tasks for later rounds. |
-| Test designer | Writes a primary test and a distinct passing control before the product code changes. |
-| Visual reviewer | Examines the mobile screenshot and records visible problems. |
+| Coordinator | Finds the parts of the project behind your focus, picks a workflow and queues the rest. |
+| Test designer | Explores the running app, then writes a primary test and a distinct passing control before the product code changes. |
+| Visual reviewer | Examines the desktop result of the journey and the phone layout. |
 | Fixer | Proposes a scoped change for a reproduced failure. |
 | Architect | Targets measured duplication, import cycles or excessive branching in JS and TS. |
 | UX specialist | Checks narrow layouts, accessible control names and target sizes. |
 | Performance engineer | Targets blocking scripts, DOM replacements, script transfer size or a configured benchmark. |
-| Independent verifier | Reviews the cumulative diff, locked cases and evidence for this round. |
+| Independent verifier | Decides whether a failure is a real defect or a wrong test. Reviews the cumulative diff, locked cases and evidence for this round. |
 
 The runner invokes specialists in separate OpenCode sessions as needed. It schedules measured layout, architecture and performance tasks separately from behavioral tests. Where possible those tasks reuse the saved cases. Each round assigns a single editing role. For a functional repair the failure must repeat. For a technical change a metric must improve. The runner omits changed regions in turn to check whether they contribute, reconstructs the patch in a clean copy, and repeats validation before accepting it. These checks reduce risk. A passing test or a model review can still miss a defect.
 
-**Recovery.** An open browser connection keeps the supervisor active even if browser timers slow down. The supervisor checks worker health, attempts to wake a stalled worker and replaces a dead one. It resumes from saved plans and verified work. Unverified edits can be discarded. If the tab disconnects, the worker exits after about 15 seconds. Reopening an enabled project dashboard can restart it. The team can compare completed browser results in the background. Native screenshots still need a visible tab. To make every Desktop replay wait for the tab, set `"requireFocus": true` in the [project profile](docs/configuration.md).
+**Tireless operation.** Rounds follow each other without a pause. The plugin supervises every started project while Desktop is open, whichever session you are viewing. A stalled or killed worker is replaced and resumes its saved plan. A failed task gets one retry with fresh context, then it is listed as unresolved and the team moves on. Waits of 5 seconds to 5 minutes occur only when the model service fails, a round cannot do anything, or several rounds in a row find nothing new to test. When Desktop closes, the worker stops within about 15 seconds and continues after Desktop opens again.
 
-**Limits.** Defaults are 40 worker model calls per project per UTC day, five minutes between rounds and ten active minutes per round. Quiet rounds with an empty queue increase the interval. Token charges vary by provider and request size. Opening the dashboard can also use your OpenCode session. See [settings and evidence](docs/configuration.md) for supported projects and controls.
+**Large applications.** Set `"reuse": true` to keep sandboxed servers running between checks instead of starting one for each. See [project settings](docs/configuration.md#large-web-application).
 
 ## Terminal commands
 
@@ -88,16 +94,17 @@ Run `oc-qa` from the directory you want to test.
 
 | Command | Purpose |
 | --- | --- |
-| `oc-qa sprint provider/model` | Run one engineering round and exit. Replace the placeholder with your OpenCode model ID. |
-| `oc-qa once provider/model` | Run a focused QA cycle for one case. |
-| `oc-qa dashboard provider/model` | Print a dashboard URL to open in Desktop. |
+| `oc-qa sprint provider/model "focus"` | Run one engineering round and exit. Replace the placeholder with your OpenCode model ID. |
+| `oc-qa once provider/model "focus"` | Run a focused QA cycle for one case. |
+| `oc-qa dashboard provider/model "focus"` | Print a dashboard URL to open in Desktop. |
 | `oc-qa status` | Inspect the current phase, remaining queue, recovery events and patch path. |
 | `oc-qa replay` | Recheck the latest verified change without new model calls. |
-| `oc-qa pause`, `oc-qa resume`, `oc-qa stop` | Control the current project. Keep the dashboard open for continuous work. |
+| `oc-qa finish` | Check and merge the verified fixes after the current round. |
+| `oc-qa pause`, `oc-qa resume`, `oc-qa stop` | Control the current project. |
 
 ## Update or uninstall
 
-Stop active workers first. From the cloned repository, update with `git pull --ff-only` and rerun `./install.sh`. To unregister the plugin and remove its CLI link, run `./install.sh --uninstall`. Restart Desktop to unload a cached plugin. The uninstaller preserves local files, configuration backups and reviewable patches under `~/.local/share/continuous-qa`. Review that directory before deleting any data.
+Stop active workers first. From the cloned repository, update with `git pull --ff-only` and rerun `./install.sh`. To unregister the plugin and remove its CLI link, run `./install.sh --uninstall`. Desktop asks you to approve the changed panel after an update. The uninstaller preserves local files, configuration backups and reviewable patches under `~/.local/share/continuous-qa`. Review that directory before deleting any data.
 
 ## Troubleshooting
 
@@ -105,10 +112,11 @@ Stop active workers first. From the cloned repository, update with `git pull --f
 | --- | --- |
 | Missing `/qa-live` | Check `opencode --version`, open a fresh local session, and confirm the installer registered the plugin in the same user's global configuration. |
 | Installer rejects settings | It supports a regular JSON file with a `plugins` array. It refuses to overwrite a symlink, conflicting JSONC file, invalid JSON or an unrelated CLI link. |
-| No dashboard or expired URL | Run `/qa-live` again. Use the newest link. Leave the tab open during work. |
-| Waiting for focus | Select the live tab and keep it visible for the screenshot. |
-| Blocked or no accepted change | Inspect `oc-qa status`, the latest `report.json`, model budget and [project settings](docs/configuration.md). A green case alone does not require an edit. |
-| Stale patch | Your project changed. Let the team evaluate the new snapshot before applying anything. |
+| No dashboard or expired URL | Run `/qa-live` again. Use the newest link. The run itself continues without it. |
+| Start is disabled | Enter a focus. If no model is shown, pick one in the session and run `/qa-live` again. |
+| Fixes are ready but not merged | Commit your own edits to the files named in the dashboard. The merge retries by itself. |
+| Blocked or no accepted change | Inspect `oc-qa status`, the latest `report.json`, `slots/stable.log` for a warm server and [project settings](docs/configuration.md). A green case alone does not require an edit. |
+| Stale patch | The project changed since a patch was made without a branch. Let the team evaluate the new snapshot. |
 
 ## Development
 
