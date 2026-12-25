@@ -107,7 +107,7 @@ async function stagedReplay({steps,from,checks,status,limit},run,endpoint){
   addEventListener('pagehide',()=>{leaving=true})
   const halt=()=>new Promise(()=>{})
   const finish=async r=>{if(leaving)await halt();await post('',{...r,checks})}
-  if(from>0&&steps[from-1].op==='goto'&&status>=400)return finish({ok:false,at:from-1})
+  if(from>0&&steps[from-1].op==='goto'&&status>=500)return finish({ok:false,at:from-1})
   await new Promise(r=>setTimeout(r,300))
   for(let index=from;index<steps.length;index++){
     const s=steps[index],action=['fill','click','select','check','uncheck','enter','goto'].includes(s.op)
@@ -272,7 +272,8 @@ async function drive(page,h,test){
   for(const [index,s] of test.steps.entries()){
     if(s.op==='goto'){
       const r=await page.goto(h.origin+s.value,{timeout:120000})
-      if(!r||r.status()>=400)return {ok:false,at:index,checks}
+      // A not-found page can be the expected result. Server errors never are.
+      if(!r||r.status()>=500)return {ok:false,at:index,checks}
       await page.waitForTimeout(300)
       continue
     }
@@ -301,7 +302,7 @@ export async function chromiumRun(browser,h,test,image,viewport={width:1100,heig
     page.on('pageerror',e=>{errors++;if(problems.length<5)problems.push(String(e.message).slice(0,300))})
     const active=test&&expand(test,id)
     const response=await page.goto(active?.route?h.origin+active.route:h.url,{timeout:120000})
-    if(!response?.ok())throw Error('Preview did not load')
+    if(!response||response.status()>=(active?.route?500:400))throw Error('Preview did not load')
     let result
     if(active)result=await drive(page,h,active)
     else{await page.waitForTimeout(h.limit>2500?1500:0);result=await look(page)}

@@ -109,8 +109,14 @@ async function engineeringRound(env,state){
   note('Planning',plan.journey,{task,remainingTasks:plan.queue.length})
   if(browser&&plan.route&&plan.route!==(profile.route||'/')){
     route=plan.route
-    start=await measure(candidate,'before')
-    view=await play(candidate,null,'initial')
+    try{
+      start=await measure(candidate,'before')
+      view=await play(candidate,null,'initial')
+    }catch(e){
+      // The journey may expect an error page there. Measure the start page instead.
+      if(!/preview failed|Preview did not load/i.test(e.message))throw e
+      route=undefined
+    }
   }
   if(large)sources=read120(candidate,[plan.journey,profile.focus].join(' '),plan.files)
   let roles=[...new Set([...(Array.isArray(plan.priority)?plan.priority:[]),'architect','ux','performance'])].filter(r=>['architect','ux','performance'].includes(r)&&targets(r,start.metrics).length)

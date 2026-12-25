@@ -41,6 +41,7 @@ test('a signed-in test follows links, reloads and unique records, in Chromium an
     if(req.headers.cookie?.includes('sid=ok')!==true){res.statusCode=401;return page('no')}
     if(req.method==='POST'){let b='';for await(const c of req)b+=c;if(req.headers.origin!=='http://'+req.headers.host){res.statusCode=403;return res.end()}items.push(new URLSearchParams(b).get('n'));res.writeHead(303,{location:'http://'+req.headers.host+'/list'});return res.end()}
     if(req.url==='/list')return page('<ul>'+items.map(x=>'<li>'+x+'</li>').join('')+'</ul><a href="/">Back home</a>')
+    if(req.url==='/missing'){res.statusCode=404;return page('<h1>Not found</h1>')}
     if(req.url==='/broken'){res.statusCode=500;return page('broken')}
     page('<form method="post"><label>Name <input name="n"></label><button>Save</button></form>')
   })
@@ -59,6 +60,8 @@ test('a signed-in test follows links, reloads and unique records, in Chromium an
   const a=await run(good),b=await staged(good)
   assert.equal(a.ok,true,JSON.stringify(a));assert.deepEqual(b.checks,a.checks);assert.equal(new Set(items).size,2)
   assert.equal(a.checks[1].actual,'QA {unique}')
+  const missing={title:'missing',steps:[{op:'goto',selector:'html',value:'/missing'},{op:'text',selector:'h1',value:'Not found'}]}
+  assert.equal((await run(missing)).ok,true);assert.equal((await staged(missing)).ok,true)
   const x=await run(bad),y=await staged(bad)
   assert.deepEqual([x.ok,x.at,y.ok,y.at],[false,0,false,0])
   assert.throws(()=>validate({title:'x',steps:[{op:'goto',value:'//evil.example'},{op:'visible',selector:'body'}]}),/local path/)
