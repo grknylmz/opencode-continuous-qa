@@ -19,7 +19,7 @@ export default Plugin.define({
         const session=await ctx.session.get({sessionID})
         const m=session.model
         const {url}=await open(m?m.providerID+'/'+m.id:undefined)
-        await ctx.session.prompt({sessionID,text:'Open the local Continuous QA dashboard in a new visible tab of the built-in OpenCode Desktop browser using the browser tool. URL '+url+' . Leave both Start buttons to me. Do not read project files, run shell commands, or use an external browser. If the browser tool is unavailable, give me the URL.'})
+        await ctx.session.prompt({sessionID,text:'Open the local Continuous QA dashboard in a new visible tab of the built-in OpenCode Desktop browser using only tools.browser.tabs.open with focus true. URL '+url+' . Leave both Start buttons to me. Do not read project files, run shell commands, or use an external browser. If the browser tool is unavailable, give me the URL.'})
       }
     }))
     await ctx.rpc.register(rpc,{control:async message=>{

@@ -45,6 +45,10 @@ printf 'Open this directory in OpenCode Desktop\n%s\n' "$PWD"
 4. Watch **Work plan**, **Measurements** and **Checks**. For the pricing bug, three prints should change from €24 to €36 while one print stays €12. The team can accept a patch, reject it, or add coverage without changing code.
 5. Click **Stop** before closing the dashboard to disable future runs. **Pause** and **Resume** preserve verified progress. The previous patch remains available even if a later round fails.
 
+In this demo run, the review panel shows the same three-print order before and after the fix. The only change in this round was the quantity calculation.
+
+![Verified print estimator patch with the original €24 total and corrected €36 total](docs/print-studio.png)
+
 ## Review a patch
 
 Run these commands from the same project directory. A verified team patch must exist first.
@@ -72,7 +76,7 @@ Inspect the diff in Desktop or open the file printed by `oc-qa status`. Replay c
 | Performance engineer | Targets blocking scripts, DOM replacements, script transfer size or a configured benchmark. |
 | Independent verifier | Reviews the cumulative diff, locked cases and evidence for this round. |
 
-The runner invokes specialists in separate OpenCode sessions as needed. Each round assigns a single editing role. For a functional repair the failure must repeat. For a technical change a metric must improve. The runner omits changed regions in turn to check whether they contribute, reconstructs the patch in a clean copy, and repeats validation before accepting it. These checks reduce risk. A passing test or a model review can still miss a defect.
+The runner invokes specialists in separate OpenCode sessions as needed. It schedules measured layout, architecture and performance tasks separately from behavioral tests. Where possible those tasks reuse the saved cases. Each round assigns a single editing role. For a functional repair the failure must repeat. For a technical change a metric must improve. The runner omits changed regions in turn to check whether they contribute, reconstructs the patch in a clean copy, and repeats validation before accepting it. These checks reduce risk. A passing test or a model review can still miss a defect.
 
 **Recovery.** An open browser connection keeps the supervisor active even if browser timers slow down. The supervisor checks worker health, attempts to wake a stalled worker and replaces a dead one. It resumes from saved plans and verified work. Unverified edits can be discarded. If the tab disconnects, the worker exits after about 15 seconds. Reopening an enabled project dashboard can restart it. A screenshot that needs focus waits for a visible tab.
 

@@ -16,7 +16,7 @@ section>div{padding:12px 18px;border-bottom:1px solid #e0e6e4}iframe{display:blo
 <label>OpenCode model<input id="choice" placeholder="provider/model"></label>
 <label>Priority or requirement<input id="focus" maxlength="400" placeholder="e.g. draft recovery"></label>
 <label>Daily model calls<input id="limit" type="number" min="1" max="500" value="40"></label>
-<label>Minutes between cases<input id="interval" type="number" min="1" max="1440" value="5"></label>
+<label>Minutes between cases<input id="interval" type="number" min="0.5" step="0.5" max="1440" value="5"></label>
 <p>Changes apply when you start a run. Edit the local profile for custom launch and test commands.</p></details>
 <div id="team" hidden><small>ENGINEERING ROUND</small><p id="count"></p><pre id="actions"></pre><small>WORK PLAN</small><pre id="plan"></pre><pre id="recovery"></pre><small>MEASUREMENTS</small><pre id="metrics"></pre><hr></div>
 <p id="scheduled"></p><small>CHECKS</small><pre id="results"></pre>
@@ -39,7 +39,7 @@ async function update(action='pulse'){
   const s=await res.json()
   if(s.error)throw Error(s.error)
   if(!initialized){
-    $('choice').value=s.model||'';$('focus').value=s.focus||'';$('limit').value=s.dailyCalls||40;$('interval').value=Math.ceil((s.intervalSeconds||300)/60)
+    $('choice').value=s.model||'';$('focus').value=s.focus||'';$('limit').value=s.dailyCalls||40;$('interval').value=(s.intervalSeconds||300)/60
     if(!s.model)$('prefs').open=true
     initialized=true
   }

@@ -48,7 +48,7 @@ For a library with no generated CLI cases, omit `command`. To measure performanc
 | `visionModel` | Same as `model` | Optional model for calls with images. |
 | `focus` | Empty | Project priority. Set this in **Run settings** before starting. |
 | `dailyCalls` | 40 | Worker model invocations per UTC day. Retries count. Dashboard range is 1–500. |
-| `intervalSeconds` | 300 | Base interval. The dashboard accepts 1–1,440 minutes. |
+| `intervalSeconds` | 300 | Base interval. The dashboard accepts half-minute steps from 0.5 to 1,440 minutes. |
 | `runSeconds` | 600 | Active time limit per round. Time waiting for focus is excluded. |
 | `keepRuns` | 12 | Recent run directories to retain, plus the active verified team patch. |
 

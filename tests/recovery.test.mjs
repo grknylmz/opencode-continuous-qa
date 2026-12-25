@@ -77,3 +77,56 @@ test('an open browser stream maintains supervision with no JS timer, and disconn
   control(dir,{action:'stop'})
   assert.equal(control(dir,{action:'pulse',owner:'late'}).mode,'stopped')
 })
+test('transient empty model reply retries in a fresh call respecting the budget',async t=>{
+  const {execFile}=await import('node:child_process')
+  const {promisify}=await import('node:util')
+  const {engine}=await import('../state.mjs')
+  const dir=tmp(t),demo=dir+'/demo',plugin=dir+'/plugin'
+  fs.mkdirSync(plugin);fs.mkdirSync(demo)
+  fs.mkdirSync(dir+'/.local/share/continuous-qa/actors',{recursive:true})
+  fs.writeFileSync(demo+'/README.md','Local library test')
+  fs.writeFileSync(demo+'/lib.js','export const a=1')
+  for(const name of fs.readdirSync(engine))if(name.endsWith('.mjs'))fs.copyFileSync(engine+'/'+name,plugin+'/'+name)
+  fs.symlinkSync(engine+'/node_modules',plugin+'/node_modules')
+  const cli=plugin+'/stub'
+  fs.writeFileSync(cli,`#!/bin/sh
+if [ -f "$HOME/retried" ]; then
+  printf '%s\\n' '{"type":"text","sessionID":"stub-retry","part":{"text":"{\\"journey\\":\\"Check suite\\",\\"covered\\":true}"}}'
+else
+  touch "$HOME/retried"
+fi
+`,{mode:0o700})
+  save(plugin+'/runtime.json',{cli})
+  const root=dir+'/.local/share/continuous-qa/projects/'+home(demo).split('/').at(-1)
+  save(root+'/profile.json',{runSeconds:20,dailyCalls:2,keepRuns:3,test:['/usr/bin/true']})
+  save(root+'/control.json',{mode:'sprint',epoch:'test'})
+  await promisify(execFile)(process.execPath,[plugin+'/worker.mjs',demo,'test'],{env:{...process.env,HOME:dir},timeout:20000})
+  const status=read(root+'/status.json')
+  assert.equal(status.phase,'Covered',status.detail)
+  assert.equal(read(root+'/budget.json').calls,2)
+  assert.equal(read(root+'/recoveries.json')[0].kind,'model-retry')
+  assert.equal(read(root+'/control.json').mode,'complete')
+})
+test('measured improvement tasks stay separate from UI assertions and disappear once repaired',async t=>{
+  const root=tmp(t)
+  const evidence={assessment:{metrics:{overflowPixels:150,unnamedControls:1,duplicateBodies:1,replacementWrites:249}},sources:{paths:['a.js']}}
+  const team={round:1,history:[]}
+  const plan=await planWork(root,team,evidence,async()=>({journey:'fix wrong quantity',backlog:[{journey:'Other price'},{journey:'check horizontal scrolling'},{journey:'accessible name'}]}))
+  assert.deepEqual(plan.queue.map(x=>x.lane),[undefined,'ux','architect','performance'])
+  advance(root,team,plan,'','verified')()
+  team.round++
+  const second=await planWork(root,team,evidence)
+  assert.equal(second.journey,'Other price')
+  advance(root,team,second,'','verified')()
+  team.round++
+  const third=await planWork(root,team,evidence)
+  assert.equal(third.lane,'ux')
+  assert.match(third.journey,/overflowPixels/)
+  advance(root,team,third,'','verified')()
+  evidence.assessment.metrics.overflowPixels=0
+  evidence.assessment.metrics.unnamedControls=0
+  team.round++
+  const fourth=await planWork(root,team,evidence)
+  assert.equal(fourth.lane,'architect')
+  assert.deepEqual(fourth.queue.map(x=>x.lane),['performance'])
+})

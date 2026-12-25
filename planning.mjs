@@ -1,7 +1,24 @@
 import {hash,read,save} from './state.mjs'
 import {editable} from './workspace.mjs'
+import {targets} from './metrics.mjs'
 
-const instruction='Return {"journey":"one specific scenario and exact expected result","files":["implementation file"],"reason":"...","next":"...","priority":["ux","architect","performance"],"covered":false,"backlog":[{"journey":"another scenario, inputs and expected results","files":["implementation file"]}]}. Read the current source, verified history and priority. Select the most important unresolved documented functional defect. Queue ALL other distinct reported functional defects in priority order, one workflow per item. Include repro steps and exact documented assertions for each. List only the product source files needed to repair that one behavior in files. Never bundle unrelated actions. Omit already repaired defects even if the original README still describes them. If none remain, choose one uncovered journey, or set covered true. Never invent requirements.'
+const instruction='Return {"journey":"one specific scenario and exact expected result","files":["implementation file"],"reason":"...","next":"...","priority":["ux","architect","performance"],"covered":false,"backlog":[{"journey":"another scenario, inputs and expected results","files":["implementation file"]}]}. Read the current source, verified history and priority. Select the most important unresolved documented functional defect. Queue ALL other distinct reported functional defects in priority order, one workflow per item. Include repro steps and exact documented assertions for each. List only the product source files needed to repair that one behavior in files. Never bundle unrelated actions. Omit already repaired defects even if the original README still describes them. The runner separately schedules measured usability, architecture and performance work. Exclude technical audits from journeys and backlog. If no documented defect remains, choose one uncovered user journey, or set covered true. Never invent requirements.'
+
+const specialists=['ux','architect','performance']
+export function technicalTasks(metrics,priority){
+  const order=[...new Set([...(Array.isArray(priority)?priority:[]),...specialists])]
+  return order.filter(r=>specialists.includes(r)).flatMap(lane=>{
+    const keys=targets(lane,metrics).filter(k=>!['scriptBytes','benchmark'].includes(k))
+    return keys.length?[{lane,files:[],journey:'Improve '+keys.join(', ')+' and preserve tested behavior'}]:[]
+  })
+}
+function auditLane(item){
+  if(specialists.includes(item.lane))return item.lane
+  const s=item.journey
+  if(/horizontal (scroll|overflow)|accessible name|aria-label|viewport (width|overflow)|mobile (width|overflow|layout)/i.test(s))return 'ux'
+  if(/redundant dom|dom (replacements?|writes)|blocking scripts?|startup (time|work)|parser.block/i.test(s))return 'performance'
+  if(/duplicate (logic|function|bod)|import cycle|cyclomatic|exported functions?/i.test(s))return 'architect'
+}
 export async function planWork(root,team,evidence,ask){
   const file=root+'/plan.json'
   const focus=evidence.focus||''
@@ -11,21 +28,28 @@ export async function planWork(root,team,evidence,ask){
     save(file,{...old,starts:old.starts+1})
     return {...old.current,queue:old.queue,resumed:true}
   }
-  const queue=team.focus===focus&&old.key!==key?[...(team.queue||[])]:[]
-  const item=queue.shift()||await ask('coordinator',instruction,evidence)
+  const metrics=evidence.assessment?.metrics||{}
+  const pending=team.focus===focus&&old.key!==key?[...(team.queue||[])]:[]
+  const item=pending.shift()||await ask('coordinator',instruction,evidence)
   const clean=x=>{
     if(typeof x?.journey!=='string'||!x.journey.trim())return
     const files=Array.isArray(x.files)?x.files.filter(f=>typeof f==='string'&&editable(f)&&evidence.sources.paths.includes(f)):[]
     return {journey:x.journey.slice(0,1200),files:[...new Set(files)]}
   }
-  const current=clean(item)
+  let current=clean(item)
   if(!current)throw Error('Missing testable journey')
   Object.assign(current,{priority:item.priority,reason:item.reason,next:item.next,covered:item.covered===true})
-  const seen=new Set([current.journey,...queue.map(x=>x.journey)])
-  if(Array.isArray(item.backlog))for(const raw of item.backlog){
+  const audits=technicalTasks(metrics,item.priority)
+  const selected=audits.find(x=>x.lane===auditLane(item))||(item.covered&&audits[0])
+  if(selected)current=selected
+  const seen=new Set([current.journey])
+  const queue=[]
+  for(const raw of [...pending,...(Array.isArray(item.backlog)?item.backlog:[])]){
     const task=clean(raw)
-    if(task&&!seen.has(task.journey)&&queue.length<20){queue.push(task);seen.add(task.journey)}
+    if(!task||raw.lane||audits.some(a=>a.lane===auditLane(raw))||seen.has(task.journey)||queue.length>=20)continue
+    queue.push(task);seen.add(task.journey)
   }
+  for(const task of audits)if(task.lane!==current.lane)queue.push(task)
   save(file,{key,current,queue,starts:1})
   return {...current,queue}
 }
@@ -33,8 +57,7 @@ export function advance(root,team,plan,focus,outcome){
   team.focus=focus||''
   team.queue=plan.queue
   if(['failed','rejected'].includes(outcome)&&!team.history.slice(-3).some(h=>h.journey===plan.journey&&['failed','rejected'].includes(h.outcome))){
-    team.queue.push({journey:plan.journey,files:plan.files})
+    team.queue.push({journey:plan.journey,files:plan.files,lane:plan.lane})
   }
-  // The committed team state owns the next queue. A leftover checkpoint is invalid on the next round.
   return ()=>save(root+'/plan.json',{queue:team.queue})
 }

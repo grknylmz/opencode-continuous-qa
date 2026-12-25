@@ -54,7 +54,8 @@ export function control(dir,input){
     return inspect(dir)
   }
   if(action==='pulse'&&!['desktop','team'].includes(old.mode))return {...inspect(dir),request:null}
-  const live=alive(read(root+'/lock.json').pid)
+  const lock=read(root+'/lock.json')
+  const live=alive(lock.pid)
   if(action==='pulse'&&old.owner&&old.owner!==owner&&now-old.beat<15000)return {...inspect(dir),request:null,other:true}
   if(action!=='pulse'&&live)throw Error('QA is already running. Wait for the worker to stop.')
   if(action==='resume'&&old.mode!=='paused')throw Error('Only paused runs can resume')
@@ -65,7 +66,7 @@ export function control(dir,input){
     if(!selected||!/^[-\w.]+\/[-\w.:/#]+$/.test(selected))throw Error('Select a model first')
     if(['start','team'].includes(action)&&input.settings){
       const {focus,dailyCalls,intervalSeconds}=input.settings
-      if(typeof focus!=='string'||focus.length>400||!Number.isInteger(dailyCalls)||dailyCalls<1||dailyCalls>500||!Number.isInteger(intervalSeconds)||intervalSeconds<60||intervalSeconds>86400)throw Error('Check model budget and interval')
+      if(typeof focus!=='string'||focus.length>400||!Number.isInteger(dailyCalls)||dailyCalls<1||dailyCalls>500||!Number.isInteger(intervalSeconds)||intervalSeconds<30||intervalSeconds>86400)throw Error('Check model budget and interval')
       Object.assign(p,{focus,dailyCalls,intervalSeconds})
     }
     save(profile,{intervalSeconds:300,dailyCalls:40,runSeconds:600,keepRuns:12,...p,model:selected,directory:dir})
@@ -74,7 +75,8 @@ export function control(dir,input){
   const ctl=action==='pulse'?{...old,owner,beat:now}:{mode:action==='resume'?(old.previous||'desktop'):action==='start'?'desktop':action,epoch:randomUUID(),owner,beat:now}
   save(file,ctl)
   if(live&&action==='pulse')wake(root,dir,ctl,now)
-  if(!live && (action!=='pulse'||!old.spawned||now-old.spawned>10000)){
+  const stale=lock.pid&&now-(fs.statSync(root+'/lock.json',{throwIfNoEntry:false})?.mtimeMs||0)<5000
+  if(!live&&(!stale||action!=='pulse') && (action!=='pulse'||!old.spawned||now-old.spawned>10000)){
     save(file,{...ctl,spawned:now})
     const log=fs.openSync(root+'/worker.log','a',0o600)
     try{

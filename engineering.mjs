@@ -64,9 +64,10 @@ export async function engineer(env){
   note('Coordinator','Choosing the next product requirement and technical priorities',{before:start.metrics,suite:baselineSuite})
   const plan=await planWork(root,team,evidence,ask)
   save(run+'/plan.json',plan)
-  const task={journey:plan.journey,files:plan.files,reason:plan.reason,focus:profile.focus}
+  const task={journey:plan.journey,lane:plan.lane,files:plan.files,reason:plan.reason,focus:profile.focus}
   note('Planning',plan.journey,{task,remainingTasks:plan.queue.length})
   let roles=[...new Set([...(Array.isArray(plan.priority)?plan.priority:[]),'architect','ux','performance'])].filter(r=>['architect','ux','performance'].includes(r)&&targets(r,start.metrics).length)
+  if(plan.lane)roles=roles.filter(r=>r===plan.lane)
   if(!suiteFailed&&!roles.length&&(suiteOnly||plan.covered===true&&team.tests.length)){
     remember('covered',{next:plan.next})
     note('Covered','No remaining measured issue or new journey. Monitoring for changes.',{next:plan.next})
@@ -82,11 +83,11 @@ export async function engineer(env){
     note('Reproduce','Using the unchanged project suite',{next:plan.next})
   }else{
     note('Designer',plan.journey,{next:plan.queue[0]?.journey||plan.next})
-    const testRequest='Return {"primary":TEST,"adjacent":TEST}. Test ONLY the current journey with primary. Assert every documented outcome of the action including each changed field. Choose a distinct known passing control for adjacent. Do not test unrelated reported defects. Derive exact expected values from requirements. '+(browser?schema:'Each TEST is {"title":"...","input":"a single CLI argument","expected":"exact trimmed stdout","exit":0}.')
+    const testRequest='Return {"primary":TEST,"adjacent":TEST}. For measured technical work return an ordinary passing smoke test of documented behavior and a control. The runner independently audits metrics. For a behavioral task test ONLY the current journey with primary. Do not assert incidental headings, spacing or styling. Assert every documented outcome of the action including each changed field. Choose a distinct known passing control for adjacent. Do not test unrelated reported defects. Derive exact expected values from requirements. '+(browser?schema:'Each TEST is {"title":"...","input":"a single CLI argument","expected":"exact trimmed stdout","exit":0}.')
     let feedback
     for(let i=0;i<2;i++){
       try{
-        const pair=!i&&plan.covered===true&&team.tests.length>=2?{primary:team.tests[0],adjacent:team.tests[1]}:await ask('designer',testRequest,{plan:task,sources,view,feedback})
+        const pair=!i&&(plan.lane||plan.covered===true)&&team.tests.length>=2?{primary:team.tests[0],adjacent:team.tests[1]}:await ask('designer',testRequest,{plan:task,sources,view,feedback})
         tests=combine(team.tests,pair.primary,pair.adjacent,!!browser)
         control=await play(candidate,tests[1],'control')
         if(!control.ok||control.errors)throw Error('Choose a known-passing control. '+JSON.stringify(control).slice(0,350))
@@ -122,7 +123,7 @@ export async function engineer(env){
     const relevant=context(candidate,files,[plan.journey,...measured.hints,profile.focus].join(' '))
     const scope=role==='fixer'&&!suiteFailed?plan.files:[]
     const allowed=Object.keys(relevant.excerpt).filter(f=>editable(f)&&(!scope.length||scope.includes(f)))
-    const input={focus:profile.focus,assessment:measured,visual:role==='ux'?visual:undefined,history:team.history,sources:relevant,editable:allowed}
+    const input={focus:profile.focus,task,assessment:measured,visual:role==='ux'?visual:undefined,history:team.history,sources:relevant,editable:allowed}
     if(role==='fixer')Object.assign(input,{plan:task,primary:tests[0],control:tests[1],failure:first,baselineSuite,repeatSuite})
     let previous
     for(let attempt=0;attempt<2;attempt++){
@@ -161,7 +162,7 @@ export async function engineer(env){
   const completed={journey:plan.journey,next:plan.queue[0]?.journey||plan.next}
   if(!accepted.length){
     if(first?.errors||repeat?.errors)throw Error('Page errors during replay')
-    if(!plan.covered&&team.tests.length<24){
+    if(!plan.covered&&!plan.lane&&team.tests.length<24){
       await verify(candidate,tests,'retain')
       if(JSON.stringify(read(run+'/test.json'))!==frozen)throw Error('Regression cases changed')
       team.tests=tests;team.testHash=hash(frozen)
