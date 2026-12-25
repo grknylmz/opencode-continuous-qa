@@ -14,6 +14,8 @@ npm test
 tests/install-smoke.sh
 ```
 
+The supervisor test runs a budget-exhausted worker in a temporary home. It verifies the PID and command line before suspending and terminating that test worker. It checks automatic recovery and confirms that a stopped worker stays stopped.
+
 The smoke test installs under a temporary home, uses a placeholder CLI that cannot call a model, and reuses the Chromium download. It checks installation, reinstallation, preservation of existing settings, removal and invalid JSON handling. GitHub Actions runs the same checks on macOS.
 
 For an end-to-end test, follow the [print estimator demo](README.md#try-the-demo). It uses the chosen provider and counts towards your budget. The optional scripts in `tests/live.mjs` and `tests/team-live.mjs` use a local Playwright dashboard with simulated focus. Use the actual Desktop app to verify its browser integration.

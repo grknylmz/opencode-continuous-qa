@@ -26,7 +26,7 @@ export function regions(parent,trial,edits){
   if(!chunks.length||chunks.length>16)throw Error('Propose a smaller, focused change')
   return chunks
 }
-export async function prove({role,run,parent,trial,edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior,next,gains}){
+export async function prove({role,run,parent,trial,edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior,next,gains,trim=false}){
   const chunks=regions(parent,trial,edits)
   const proof=[]
   for(const [i,chunk] of chunks.entries()){
@@ -40,9 +40,21 @@ export async function prove({role,run,parent,trial,edits,first,suiteFailed,basel
           throw Error('Remove unrelated change at '+chunk.file+':'+chunk.line+'. The reproduced failure does not require it.')
         record.failure=result
       }else{
-        const without=src===parent?prior:(await measure(src,'omit-'+i)).metrics
-        if(without.mobileErrors>prior.mobileErrors||without.parseFailures>prior.parseFailures)throw Error('Make each measured edit independently testable')
+        let without=src===parent?prior:(await measure(src,'omit-'+i)).metrics
+        // A helper extraction may span non-adjacent lines. A broken half of the
+        // extraction cannot serve as its own baseline. Omit the full module instead.
+        if(without.mobileErrors>prior.mobileErrors||without.parseFailures>prior.parseFailures){
+          if(role!=='architect'||chunks.filter(c=>c.file===chunk.file).length===1)throw Error('Make each measured edit independently testable')
+          fs.copyFileSync(parent+'/'+chunk.file,src+'/'+chunk.file)
+          record.coupled='module'
+          without=(await measure(src,'omit-module-'+i)).metrics
+          if(without.mobileErrors>prior.mobileErrors||without.parseFailures>prior.parseFailures)throw Error('Could not isolate refactor')
+        }
         const lost=gains.filter(k=>without[k]>next[k]+(k==='benchmark'?next[k]*.05:0))
+        if(!lost.length&&trim&&!record.coupled&&src!==parent){
+          chunk.restore(trial)
+          return {removed:record}
+        }
         if(!lost.length)throw Error('Remove change at '+chunk.file+':'+chunk.line+' without an independent measured gain.')
         record.gains=lost
         record.without=without

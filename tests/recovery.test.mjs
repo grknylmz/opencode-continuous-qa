@@ -130,3 +130,34 @@ test('measured improvement tasks stay separate from UI assertions and disappear 
   assert.equal(fourth.lane,'architect')
   assert.deepEqual(fourth.queue.map(x=>x.lane),['performance'])
 })
+test('a superfluous style change is pruned and the smaller candidate proves its gain',async t=>{
+  const root=tmp(t),parent=root+'/parent',trial=root+'/trial'
+  for(const d of [parent,trial])fs.mkdirSync(d)
+  const file='style.css'
+  fs.writeFileSync(parent+'/'+file,'main {width:540px}\n/* break */\na {color:blue}\n')
+  fs.writeFileSync(trial+'/'+file,'main {width:100%}\n/* break */\na {color:green}\n')
+  const measure=async dir=>({metrics:{overflowPixels:fs.readFileSync(dir+'/'+file,'utf8').includes('540')?150:0}})
+  const opts={parent,trial,role:'ux',edits:[{file}],run:root,prior:{overflowPixels:150},next:{overflowPixels:0},gains:['overflowPixels'],trim:true,measure}
+  assert.equal((await prove(opts)).removed.line,3)
+  assert.match(fs.readFileSync(trial+'/'+file,'utf8'),/color:blue/)
+  const {proof}=await prove(opts)
+  assert.deepEqual(proof[0].gains,['overflowPixels'])
+  assert.equal(proof.length,1)
+})
+test('real helper extraction with dependent regions is measured as a module',async t=>{
+  const root=tmp(t),parent=root+'/parent',trial=root+'/trial'
+  for(const d of [parent,trial])fs.mkdirSync(d)
+  const {architecture}=await import('../metrics.mjs')
+  const file='pricing.mjs',body='  const count = Math.max(0, Math.floor(quantity));\n  return count * 12;\n}'
+  fs.writeFileSync(parent+'/'+file,'export function priceForOrder(quantity) {\n'+body+'\nexport function priceForPreview(quantity) {\n'+body+'\n')
+  fs.writeFileSync(trial+'/'+file,'function calculatePrice(quantity) {\n'+body+'\nexport function priceForOrder(quantity) {return calculatePrice(quantity)}\nexport function priceForPreview(quantity) {return calculatePrice(quantity)}\n')
+  const measure=async dir=>{
+    const {metrics}=architecture(dir,{[file]:true})
+    metrics.mobileErrors=Number(!fs.readFileSync(dir+'/'+file,'utf8').includes('export function priceForOrder'))
+    return {metrics}
+  }
+  const opts={parent,trial,role:'architect',edits:[{file}],run:root,prior:(await measure(parent)).metrics,next:(await measure(trial)).metrics,gains:['duplicateBodies'],measure}
+  const {proof}=await prove(opts)
+  assert.ok(proof.some(x=>x.coupled==='module'))
+  assert.ok(proof.every(x=>x.without.duplicateBodies===1))
+})

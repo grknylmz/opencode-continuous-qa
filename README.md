@@ -80,7 +80,7 @@ The runner invokes specialists in separate OpenCode sessions as needed. It sched
 
 **Recovery.** An open browser connection keeps the supervisor active even if browser timers slow down. The supervisor checks worker health, attempts to wake a stalled worker and replaces a dead one. It resumes from saved plans and verified work. Unverified edits can be discarded. If the tab disconnects, the worker exits after about 15 seconds. Reopening an enabled project dashboard can restart it. A screenshot that needs focus waits for a visible tab.
 
-**Limits.** Defaults are 40 worker model calls per project per UTC day, five minutes between rounds and ten active minutes per round. Quiet rounds increase the interval. Token charges vary by provider and request size. Opening the dashboard can also use your OpenCode session. See [settings and evidence](docs/configuration.md) for supported projects and controls.
+**Limits.** Defaults are 40 worker model calls per project per UTC day, five minutes between rounds and ten active minutes per round. Quiet rounds with an empty queue increase the interval. Token charges vary by provider and request size. Opening the dashboard can also use your OpenCode session. See [settings and evidence](docs/configuration.md) for supported projects and controls.
 
 ## Terminal commands
 

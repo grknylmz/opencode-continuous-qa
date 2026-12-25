@@ -319,7 +319,8 @@ try{
         while(new Date().getUTCDate()===day)await wait(60000)
         continue
       }
-      const quiet=engineering?Math.min(4,read(root+'/team.json').quiet||0):0
+      const team=read(root+'/team.json')
+      const quiet=engineering&&!team.queue?.length?Math.min(4,team.quiet||0):0
       const pause=state.phase==='Blocked'&&/No model output|timed out|Desktop did not complete/.test(state.detail)?30000:Math.max(30,profile.intervalSeconds)*1000*2**quiet
       const sleepUntil=Date.now()+pause
       if(engineering)note(state.phase,state.detail,{nextRun:new Date(sleepUntil).toISOString()})

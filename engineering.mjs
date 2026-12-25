@@ -10,8 +10,8 @@ const proposal='Return {"cause":"why","edits":[{"file":"relative path","find":"e
 const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 24 steps. Start each in fresh state.'
 const lanes={
   fixer:'Repair the documented, reproduced failure. Preserve the passing control.',
-  architect:'Remove duplicate function logic, cycles or excessive branching as indicated by measurements. Preserve exports.',
-  ux:'Fix measured mobile overflow, small targets under 24px, or missing accessible names. Keep all controls visible. If overflowPixels is positive, fit the main layout into the 390px viewport using responsive CSS. Check the measured element edges and account for margins outside a percentage width. Do not hide overflowing content.',
+  architect:'Remove duplicate function logic, cycles or excessive branching as indicated by measurements. Preserve exports. For equivalent functions keep one implementation and let the other call it.',
+  ux:'Fix measured mobile overflow, small targets under 24px, or missing accessible names. Keep all controls visible. If overflowPixels is positive, fit the main layout into the 390px viewport using responsive CSS. Check the measured element edges and account for margins outside a percentage width. Do not hide overflowing content. Prefer an aria-label on an unlabeled control when appropriate. Avoid incidental typography or color changes.',
   performance:'Reduce measured startup cost. blockingScripts counts synchronous external scripts in head. replacementWrites counts node replacements up to load. Keep the final content. Address any remaining synchronous head scripts with safe defer when compatible. For benchmark reduce median cost by at least 10%. For scriptBytes save at least 5% and 1024 bytes.'
 }
 export async function engineer(env){
@@ -135,16 +135,23 @@ export async function engineer(env){
         fs.cpSync(candidate,trial,{recursive:true})
         applyEdits(trial,files,fix.edits)
         note('Checking',role+' · '+fix.cause)
-        const next=await measure(trial,'trial-'+role)
-        if(next.controls<measured.controls)throw Error('Visible mobile control count decreased')
-        const gains=guard(measured.metrics,next.metrics,role)
-        guard(start.metrics,next.metrics)
+        const removed=[]
+        let next,gains
+        for(;;){
+          next=await measure(trial,'trial-'+role)
+          if(next.controls<measured.controls)throw Error('Visible mobile control count decreased')
+          gains=guard(measured.metrics,next.metrics,role)
+          guard(start.metrics,next.metrics)
+          evidenceOfChange=await prove({role,run,parent:candidate,trial,edits:fix.edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior:measured.metrics,next:next.metrics,gains,trim:removed.length<10})
+          if(!evidenceOfChange.removed)break
+          removed.push(evidenceOfChange.removed)
+          note('Revising','Removed an unnecessary edit. Rechecking the smaller change.')
+        }
         const checks=await verify(trial,tests,'trial-'+role)
         const passed=await checkSuite(trial)
-        evidenceOfChange=await prove({role,run,parent:candidate,trial,edits:fix.edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior:measured.metrics,next:next.metrics,gains})
         fs.rmSync(candidate,{recursive:true});fs.renameSync(trial,candidate)
         accepted.push(...fix.edits)
-        actions.push({role,status:'passed',reason:fix.cause,gains,suite:passed,checks:checks.length,before:measured.metrics,after:next.metrics})
+        actions.push({role,status:'passed',reason:fix.cause,removed,gains,suite:passed,checks:checks.length,before:measured.metrics,after:next.metrics})
         results.push({label:role+(suiteOnly?' · project tests':' · '+checks.length+' cases'),ok:true})
         measured=next;suite=passed
         break
