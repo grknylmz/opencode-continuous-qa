@@ -63,7 +63,7 @@ export async function planWork(root,team,evidence,ask){
 }
 export function advance(root,team,plan,focus,outcome,reason){
   team.focus=focus||''
-  team.queue=plan.queue
+  team.queue=[...plan.queue]
   const attempts=team.attempts={...team.attempts},key=plan.lane?'lane:'+plan.lane:plan.journey
   const task={journey:plan.journey,files:plan.lane?[]:plan.files,lane:plan.lane,route:plan.route}
   if(outcome==='verified')delete attempts[key]
