@@ -151,7 +151,7 @@ export async function desktopRun(root,h,image,note){
       if(answer.id===id){
         if(answer.error)throw Error('Desktop capture: '+answer.error)
         if(!h.receipt())throw Error('Missing Desktop replay')
-        if(answer.mirror)return {...h.receipt(),mirror:true}
+        if(answer.mirror)return {...h.receipt(),mirror:true,focused:answer.focused}
         fs.renameSync(root+'/capture.png',image)
         return h.receipt()
       }

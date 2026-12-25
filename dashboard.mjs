@@ -4,6 +4,10 @@ import http from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {control,engine,inspect} from './state.mjs'
 
+export function canAcknowledge(s,id,visible){
+  return !!id&&s.request?.ready===true&&s.request.id===id&&
+    (visible===true||(s.mode==='team'&&!s.requireFocus))
+}
 export async function dashboard(dir,model){
   const token=randomUUID(),owner=randomUUID()
   let last=Date.now(),origin
@@ -48,7 +52,7 @@ export async function dashboard(dir,model){
       if(!['pulse','start','team','stop','pause','resume'].includes(action))return done(400)
       last=Date.now()
       const s=control(dir,{action,owner,model:settings?.model||model,settings})
-      if(visible&&id&&s.request?.ready&&s.request.id===id)control(dir,{action:'capture',owner,id,mirror:true})
+      if(canAcknowledge(s,id,visible))control(dir,{action:'capture',owner,id,mirror:true,focused:visible===true})
       done(200,JSON.stringify({...s,project:path.basename(dir),model:s.live?s.model:model||s.model}),'application/json')
     }catch(e){done(200,JSON.stringify({error:e.message}),'application/json')}
   })

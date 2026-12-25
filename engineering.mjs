@@ -4,12 +4,12 @@ import fs from 'node:fs'
 import {hash,read,save} from './state.mjs'
 import {context,editable,applyEdits,patch,snapshot} from './workspace.mjs'
 import {targets,guard} from './metrics.mjs'
-import {combine,laboratory,restore,signature} from './lab.mjs'
+import {caseKey,combine,laboratory,restore,signature} from './lab.mjs'
 
 const proposal='Return {"cause":"why","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}]}. Only listed editable files. Only address your assigned lane. The sources are current. Ignore older problems in test titles if already resolved. Keep edits minimal. Never repeat identical find and replace. JSON escape newlines. No edits to tests, configuration or requirements. Return empty edits if unsupported.'
 const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 24 steps. Start each in fresh state.'
 const lanes={
-  fixer:'Repair the documented, reproduced failure. Preserve the passing control.',
+  fixer:'Repair the documented, reproduced failure. Check every later assertion too. The run stops at the first discrepancy. Supply the entire fix for this one behavior against the original source even on retry. Preserve the passing control.',
   architect:'Remove duplicate function logic, cycles or excessive branching as indicated by measurements. Preserve exports. For equivalent functions keep one implementation and let the other call it.',
   ux:'Fix measured mobile overflow, small targets under 24px, or missing accessible names. Keep all controls visible. If overflowPixels is positive, fit the main layout into the 390px viewport using responsive CSS. Check the measured element edges and account for margins outside a percentage width. Do not hide overflowing content. Prefer an aria-label on an unlabeled control when appropriate. Avoid incidental typography or color changes.',
   performance:'Reduce measured startup cost. blockingScripts counts synchronous external scripts in head. replacementWrites counts node replacements up to load. Keep the final content. Address any remaining synchronous head scripts with safe defer when compatible. For benchmark reduce median cost by at least 10%. For scriptBytes save at least 5% and 1024 bytes.'
@@ -87,10 +87,17 @@ export async function engineer(env){
     let feedback
     for(let i=0;i<2;i++){
       try{
-        const pair=!i&&(plan.lane||plan.covered===true)&&team.tests.length>=2?{primary:team.tests[0],adjacent:team.tests[1]}:await ask('designer',testRequest,{plan:task,sources,view,feedback})
+        const pair=!i&&(plan.lane||plan.covered===true)&&team.tests.length>=2?{primary:team.tests[0],adjacent:team.tests[1]}:await ask('designer',testRequest,{plan:task,sources,view,feedback,passingControls:team.tests.slice(0,2)})
         tests=combine(team.tests,pair.primary,pair.adjacent,!!browser)
         control=await play(candidate,tests[1],'control')
-        if(!control.ok||control.errors)throw Error('Choose a known-passing control. '+JSON.stringify(control).slice(0,350))
+        if(!control.ok||control.errors){
+          const saved=team.tests.find(t=>caseKey(t)!==caseKey(pair.primary))
+          if(!saved)throw Error('Choose a known-passing control. '+JSON.stringify(control).slice(0,350))
+          tests=combine(team.tests,pair.primary,saved,!!browser)
+          control=await play(candidate,tests[1],'saved-control')
+          if(!control.ok||control.errors)throw Error('Saved control no longer passes')
+          note('Designer','Rechecked a distinct saved control before freezing tests',{savedControl:saved.title})
+        }
         break
       }catch(e){
         if(i||!current()||e.message.includes('Daily model call limit'))throw e
@@ -125,9 +132,10 @@ export async function engineer(env){
     const allowed=Object.keys(relevant.excerpt).filter(f=>editable(f)&&(!scope.length||scope.includes(f)))
     const input={focus:profile.focus,task,assessment:measured,visual:role==='ux'?visual:undefined,history:team.history,sources:relevant,editable:allowed}
     if(role==='fixer')Object.assign(input,{plan:task,primary:tests[0],control:tests[1],failure:first,baselineSuite,repeatSuite})
-    let previous
-    for(let attempt=0;attempt<2;attempt++){
-      const fix=await ask(role,lanes[role]+' Work on this task alone. Every changed region must be necessary to pass the primary test or directly improve a measured target. Separate independent concerns. '+proposal,{...input,previous},role==='ux'?run+'/before-mobile.png':undefined)
+    let previous,combined
+    for(let attempt=0;attempt<2||combined;attempt++){
+      const fix=combined||await ask(role,lanes[role]+' Work on this task alone. Every changed region must be necessary to pass the primary test or directly improve a measured target. Separate independent concerns. '+proposal,{...input,previous},role==='ux'?run+'/before-mobile.png':undefined)
+      combined=undefined
       if(Array.isArray(fix.edits))fix.edits=fix.edits.filter(e=>e?.find!==e?.replace)
       if(!fix.edits?.length){actions.push({role,status:'skipped',reason:fix.cause});break}
       try{
@@ -156,6 +164,13 @@ export async function engineer(env){
         measured=next;suite=passed
         break
       }catch(e){
+        if(attempt===1&&role==='fixer'&&previous?.reason.startsWith('Regression in ')&&e.message.startsWith('Regression in ')){
+          const edits=[...previous.rejected,...fix.edits]
+          if(edits.length<=10&&new Set(edits.map(x=>JSON.stringify([x.file,x.find]))).size===edits.length){
+            combined={edits,cause:'Retested complementary edits for '+tests[0].title}
+            note('Revising','Testing complementary corrections together on a fresh copy')
+          }
+        }
         previous={rejected:fix.edits,reason:e.message}
         actions.push({role,status:'rejected',reason:e.message})
         if(!attempt)note('Revising',role+' · '+e.message)

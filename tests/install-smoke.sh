@@ -20,7 +20,18 @@ test -f "$base/actors/.opencode/agents/qa-fixer.md"
 node --input-type=module - "$base/plugin" <<'JS'
 import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
+import {execFileSync} from 'node:child_process'
 const f=process.argv[2]
+// Exercise the installed worker, including its transitive imports, without a provider.
+const {home,read,save}=await import(pathToFileURL(f+'/state.mjs'))
+const demo=process.cwd()+'/examples/print-studio',root=home(demo)
+save(root+'/profile.json',{runSeconds:15,dailyCalls:1,keepRuns:1})
+save(root+'/control.json',{mode:'sprint',epoch:'install'})
+save(root+'/budget.json',{day:new Date().toISOString().slice(0,10),calls:1})
+execFileSync(process.execPath,[f+'/worker.mjs',demo,'install'],{timeout:10000})
+assert.equal(read(root+'/control.json').mode,'complete')
+assert.match(read(root+'/status.json').detail,/Daily model call limit/)
+await import(pathToFileURL(f+'/replay.mjs'))
 const {dashboard}=await import(pathToFileURL(f+'/dashboard.mjs'))
 const panel=await dashboard(process.cwd(),'test/model')
 try{

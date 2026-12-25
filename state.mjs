@@ -24,7 +24,7 @@ export function inspect(dir){
   const team=read(root+'/team.json'), budget=read(root+'/budget.json')
   const recoveries=read(root+'/recoveries.json',[])
   const plan=read(root+'/plan.json')
-  return {...state,root,queue:plan.queue,planning:plan.current,recoveries:recoveries.slice(-5),teamRun:team.run,teamPatch:team.run&&team.run+'/verified.patch',bank:team.tests?.length,calls:budget.day===new Date().toISOString().slice(0,10)?budget.calls:0,model:p.model,dailyCalls:p.dailyCalls,intervalSeconds:p.intervalSeconds,focus:p.focus,mode:ctl.mode,live,request:live?read(root+'/request.json',null):null}
+  return {...state,root,requireFocus:p.requireFocus===true,queue:plan.queue,planning:plan.current,recoveries:recoveries.slice(-5),teamRun:team.run,teamPatch:team.run&&team.run+'/verified.patch',bank:team.tests?.length,calls:budget.day===new Date().toISOString().slice(0,10)?budget.calls:0,model:p.model,dailyCalls:p.dailyCalls,intervalSeconds:p.intervalSeconds,focus:p.focus,mode:ctl.mode,live,request:live?read(root+'/request.json',null):null}
 }
 export function control(dir,input){
   dir=fs.realpathSync(dir)
@@ -36,7 +36,7 @@ export function control(dir,input){
   if(action==='capture'){
     const req=read(root+'/request.json')
     if(!req.id||req.id!==input.id||owner!==old.owner||!['desktop','team'].includes(old.mode))throw Error('Expired capture')
-    if(input.mirror)save(root+'/response.json',{id:req.id,mirror:true})
+    if(input.mirror)save(root+'/response.json',{id:req.id,mirror:true,focused:input.focused===true})
     else if(input.error)save(root+'/response.json',{id:req.id,error:String(input.error).slice(0,200)})
     else {
       const buf=Buffer.from(input.png||'','base64')

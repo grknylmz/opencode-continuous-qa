@@ -16,8 +16,8 @@ function auditLane(item){
   if(specialists.includes(item.lane))return item.lane
   const s=item.journey
   if(/horizontal (scroll|overflow)|accessible name|aria-label|viewport (width|overflow)|mobile (width|overflow|layout)/i.test(s))return 'ux'
-  if(/redundant dom|dom (replacements?|writes)|blocking scripts?|startup (time|work)|parser.block/i.test(s))return 'performance'
-  if(/duplicate (logic|function|bod)|import cycle|cyclomatic|exported functions?/i.test(s))return 'architect'
+  if(/(?:repeated|redundant) dom|dom (replacements?|writes)|blocking scripts?|startup (time|work)|parser.block/i.test(s))return 'performance'
+  if(/duplicate (logic|function|bod)|import cycle|cyclomatic|exported functions?|export signatures?|public api compatibility/i.test(s))return 'architect'
 }
 export async function planWork(root,team,evidence,ask){
   const file=root+'/plan.json'

@@ -161,3 +161,14 @@ test('real helper extraction with dependent regions is measured as a module',asy
   assert.ok(proof.some(x=>x.coupled==='module'))
   assert.ok(proof.every(x=>x.without.duplicateBodies===1))
 })
+test('background dashboard accepts only its own completed team receipt, focused captures still pause',async()=>{
+  const {canAcknowledge}=await import('../dashboard.mjs')
+  const s={mode:'team',request:{id:'current',ready:false}}
+  assert.equal(canAcknowledge(s,'current',false),false)
+  s.request.ready=true
+  assert.equal(canAcknowledge(s,'stale',false),false)
+  assert.equal(canAcknowledge(s,'current',false),true)
+  assert.equal(canAcknowledge({...s,requireFocus:true},'current',false),false)
+  assert.equal(canAcknowledge({...s,mode:'desktop'},'current',false),false)
+  assert.equal(canAcknowledge({...s,requireFocus:true},'current',true),true)
+})

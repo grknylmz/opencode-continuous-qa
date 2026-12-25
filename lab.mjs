@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import {execFileSync} from 'node:child_process'
-import {hash} from './state.mjs'
+import {hash,save} from './state.mjs'
 import {host,validate,chromiumRun,desktopRun} from './web.mjs'
 import {architecture,audit} from './metrics.mjs'
 
@@ -72,7 +72,8 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     if(result.invalid)throw Error(result.invalid)
     if(live){
       const other=await serve(src,test,h=>desktopRun(root,h,run+'/'+label+'-desktop.png',note))
-      if(other.invalid||other.ok!==result.ok||other.at!==result.at)throw Error('Desktop and independent replay disagree')
+      save(run+'/'+label+'-desktop.json',other)
+      if(other.invalid||other.ok!==result.ok||other.at!==result.at||JSON.stringify(other.checks)!==JSON.stringify(result.checks))throw Error('Desktop and independent replay disagree')
     }
     return result
   }

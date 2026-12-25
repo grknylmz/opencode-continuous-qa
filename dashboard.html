@@ -58,7 +58,7 @@ async function update(action='pulse'){
   write('results',(s.results||[]).map(r=>(r.ok?'PASS   ':'FAIL   ')+r.label+(r.at!=null?' · step '+(r.at+1):'')).join('\n')||'No tests yet')
   write('suite',s.suite?'Project suite · '+s.suite.status:'')
   write('next',s.next||'Discover the project');write('visual',[s.visual?.observed,...(Array.isArray(s.visual?.issues)?s.visual.issues:[])].filter(Boolean).join(' · '));write('path',s.run||s.root)
-  write('status',s.other?'Another window owns this run':s.request?.ready?'Keep the test visible for verification':'Live browser · Screenshots from independent Chromium replay')
+  write('status',s.other?'Another window owns this run':s.request?.ready?(s.mode==='team'&&!s.requireFocus?'Desktop replay received · Comparing assertions':'Keep the test visible for verification'):'Live browser · Screenshots from independent Chromium replay')
   if(s.request&&s.request.id!==current){current=s.request.id;frame.removeAttribute('srcdoc');frame.src=s.request.url}
   const folder=s.patch?s.run:s.teamRun
   frame.hidden=!!folder&&!s.request&&!current
