@@ -115,5 +115,10 @@ console.log(JSON.stringify({type:'text',sessionID:'s',part:{text:JSON.stringify(
     assert.ok(calls.every(c=>c.focus==='numbers must be right'&&c.told&&c.model==='p/m#high'))
     const gaps=calls.slice(1).map((c,i)=>c.at-calls[i].at)
     assert.ok(Math.max(...gaps)<20000,'no wait between rounds')
-  }finally{worker.kill('SIGTERM');await new Promise(r=>worker.on('close',r))}
+    // Nothing renews the claim once Desktop is closed.
+    const closed=Date.now()
+    await Promise.race([new Promise(r=>worker.on('close',r)),wait(25000)])
+    assert.ok(worker.exitCode!==null||worker.signalCode,'stops when Desktop closes');assert.ok(Date.now()-closed<22000)
+    assert.equal(fs.existsSync(root+'/lock.json'),false)
+  }finally{if(worker.exitCode===null&&!worker.signalCode){worker.kill('SIGTERM');await new Promise(r=>worker.on('close',r))}}
 })

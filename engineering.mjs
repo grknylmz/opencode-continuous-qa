@@ -7,7 +7,7 @@ import {local} from './web.mjs'
 import {targets,guard} from './metrics.mjs'
 import {caseKey,combine,laboratory,restore,signature} from './lab.mjs'
 
-const proposal='Return {"cause":"why","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}]}. Only listed editable files. Only address your assigned lane. The sources are current. Ignore older problems in test titles if already resolved. Keep edits minimal. Never repeat identical find and replace. JSON escape newlines. No edits to tests, configuration or requirements. Return empty edits if unsupported. If the cause is in a file you cannot see, return {"need":["relative/path"]} with up to 6 listed paths instead.'
+const proposal='Return {"summary":"imperative commit title under 65 characters that names the user-visible change","cause":"why, for the commit message. State only what changed and why, nothing about testing","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}]}. Only listed editable files. Only address your assigned lane. The sources are current. Ignore older problems in test titles if already resolved. Keep edits minimal. Never repeat identical find and replace. JSON escape newlines. No edits to tests, configuration or requirements. Return empty edits if unsupported. If the cause is in a file you cannot see, return {"need":["relative/path"]} with up to 6 listed paths instead.'
 const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 24 steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
 const lanes={
   fixer:'Repair the documented, reproduced failure. Check every later assertion too. The run stops at the first discrepancy. Supply the entire fix for this one behavior against the original source even on retry. Preserve the passing control.',
@@ -246,7 +246,7 @@ async function engineeringRound(env,state){
         const passed=await checkSuite(trial)
         fs.rmSync(candidate,{recursive:true});fs.renameSync(trial,candidate)
         accepted.push(...fix.edits)
-        actions.push({role,status:'passed',reason:fix.cause,removed,gains,suite:passed,checks:checks.length,before:measured.metrics,after:next.metrics})
+        actions.push({role,status:'passed',summary:typeof fix.summary==='string'?fix.summary.replace(/\s+/g,' ').trim().slice(0,72):undefined,reason:fix.cause,removed,gains,suite:passed,checks:checks.length,before:measured.metrics,after:next.metrics})
         results.push({label:role+(suiteOnly?' · project tests':' · '+checks.length+' cases'),ok:true})
         measured=next;suite=passed
         break
@@ -318,7 +318,7 @@ async function engineeringRound(env,state){
   const suggestion=[review.next,plan.next].find(x=>typeof x==='string'&&x.trim()&&!/\b(?:merge|release|deploy\w*|push|production)\b/i.test(x))
   const next=plan.queue[0]?.journey||(pending.length?'Recheck remaining measurements · '+pending.join(', '):suggestion||'Exercise an uncovered requirement')
   remember('verified',{...completed,next})
-  const message=(plan.lane?'Improve ':'Fix ')+plan.journey.replace(/\s+/g,' ').slice(0,64)+'\n\n'+actions.filter(a=>a.status==='passed').map(a=>a.reason).join('\n')+'\n\nVerified by '+tests.length+' retained checks'+(suite.status==='passed'?' and the project tests':'')+'.\n'
+  const message=(actions.find(a=>a.status==='passed'&&a.summary)?.summary||(plan.lane?'':'Fix ')+plan.journey.replace(/\s+/g,' ').slice(0,64))+'\n\n'+actions.filter(a=>a.status==='passed').map(a=>a.reason).join('\n')+'\n\nVerified by '+tests.length+' retained checks'+(suite.status==='passed'?' and the project tests':'')+'.\n'
   note('Verified',review.reason,{...details,message,initial:team.initial,after:finalMetrics.metrics,suite,next,patch:patchPath,cause:actions.filter(a=>a.status==='passed').map(a=>a.role+' · '+a.reason).join('\n')})
 }
 

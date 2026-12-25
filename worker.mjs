@@ -208,7 +208,8 @@ async function deliver(delivery,env){
   }
   await sync()
   const asked=fs.existsSync(root+'/finish.json'),pending=delivery.pending()
-  const done=phase!=='Blocked'&&!team().queue?.length
+  // The list is done when nothing is queued and two rounds in a row fixed nothing.
+  const done=phase!=='Blocked'&&!team().queue?.length&&(team().quiet||0)>=2
   if(pending&&(asked||done||delivery.store().waiting)){
     for(let i=0;i<5;i++){
       note('Finishing','Final check of '+pending+' verified '+(pending===1?'change':'changes')+' before merging into '+delivery.store().target)
