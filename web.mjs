@@ -1,150 +1,320 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import http from 'node:http'
+import net from 'node:net'
 import {randomUUID} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import {read,save} from './state.mjs'
 const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',webp:'image/webp',woff2:'font/woff2'}
-const actions=['fill','click','select','check','uncheck','enter']
-const assertions=['text','value','visible','hidden','checked','unchecked','enabled','disabled','contains','fits']
+const actions=['fill','click','select','check','uncheck','enter','goto']
+const assertions=['text','value','visible','hidden','checked','unchecked','enabled','disabled','contains','fits','url']
 export function validate(t){
   if(Array.isArray(t?.steps))for(const s of t.steps){
     if(['assertion','assert'].includes(s.op))s.op=s.type
     if(s.expected!==undefined&&s.value===undefined)s.value=String(s.expected)
+    if(['goto','url'].includes(s.op)&&s.selector===undefined)s.selector='html'
   }
   if(!t||!Array.isArray(t.steps)||t.steps.length>24||!t.steps.some(s=>assertions.includes(s.op))||!t.title)throw Error('Missing assertions or test name')
+  if(t.route!==undefined&&!local(t.route))throw Error('Test route must be a local path')
   for(const s of t.steps){
     if(!actions.concat(assertions).includes(s.op)||typeof s.selector!=='string'||!s.selector||s.selector.length>240||typeof (s.value??'')!=='string'||s.value?.length>500)throw Error('Invalid test step')
-    if(['fill','select','text','value','contains'].includes(s.op)&&typeof s.value!=='string')throw Error('Missing expected value')
-    if(s.op==='contains'&&!s.value)throw Error('Empty assertion')
+    if(['fill','select','text','value','contains','url','goto'].includes(s.op)&&typeof s.value!=='string')throw Error('Missing expected value')
+    if(['contains','url'].includes(s.op)&&!s.value)throw Error('Empty assertion')
+    if(s.op==='goto'&&!local(s.value))throw Error('Navigate to a local path only')
   }
   return t
 }
+export const local=p=>typeof p==='string'&&/^\/(?![\/\\])/.test(p)&&p.length<=400
+// Each execution gets its own token so tests can create distinct records on a
+// long-lived server. Results are masked so separate executions stay comparable.
+const token=()=>randomUUID().slice(0,8)
+export const expand=(test,id)=>test&&JSON.parse(JSON.stringify(test).replaceAll('{unique}',id))
+const mask=(result,id)=>JSON.parse(JSON.stringify(result).replaceAll(id,'{unique}'))
+
 // Serialized into the isolated preview and into the independent Chromium replay.
-export async function replay(test){
+// Runs one step. The callers own ordering, so a full page navigation can resume.
+export async function runStep({s,limit}){
   const wait=ms=>new Promise(r=>setTimeout(r,ms))
-  const checks=[]
-  await wait(300)
-  for(const [index,s] of test.steps.entries()){
-    const {op,selector,value}=s
-    let el,actual='',ok=false
-    const action=['fill','click','select','check','uncheck','enter'].includes(op)
-    const expires=Date.now()+2500
-    do{
-      const list=document.querySelectorAll(selector)
-      if(list.length>1)return {ok:false,invalid:'Ambiguous selector '+selector,checks}
-      el=list[0]
-      const r=el?.getBoundingClientRect()
-      const visible=!!r&&r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'&&getComputedStyle(el).opacity!=='0'
-      if(op==='hidden'){actual=!visible;ok=actual}
-      else if(el){
-        if(['text','contains'].includes(op)&&el.matches('input,textarea,select'))return {ok:false,invalid:'Use fill or select for entry and value for assertions on '+selector,checks}
-        if(action){
-          if(!visible||el.disabled){await wait(80);continue}
-          if(el.matches('input[type=file],input[type=password],a[target],a[download]')||el.closest('a[href]')?.origin && el.closest('a[href]').origin!==location.origin)return {ok:false,invalid:'Unsupported control',checks}
-          el.scrollIntoView({block:'nearest'});el.focus()
-          if(op==='click')el.click()
-          if(op==='check'||op==='uncheck'){if(el.checked!==(op==='check'))el.click()}
-          if(op==='fill'||op==='select'){
+  const norm=x=>String(x??'').replace(/\s+/g,' ').trim()
+  const seen=e=>{const r=e.getBoundingClientRect(),c=getComputedStyle(e);return r.width>0&&r.height>0&&c.visibility!=='hidden'&&c.opacity!=='0'}
+  const names=e=>[e.innerText,e.getAttribute('aria-label'),e.getAttribute('placeholder'),e.getAttribute('title'),...[...(e.labels||[])].map(l=>l.innerText),e.matches('input[type=submit],input[type=button]')?e.value:''].map(norm).filter(Boolean)
+  const {op,selector,value}=s
+  const action=['fill','click','select','check','uncheck','enter'].includes(op)
+  const named=/^([\s\S]*?):text\((["'])([\s\S]*)\2\)$/.exec(selector)
+  const expires=Date.now()+limit
+  let el,actual='',ok=false
+  do{
+    if(op==='url'){
+      actual=location.pathname+location.search;ok=actual.includes(value)
+      if(!ok)await wait(90)
+      continue
+    }
+    let list
+    try{list=[...document.querySelectorAll(named?named[1]||'*':selector)]}catch{return {ok:false,invalid:'Invalid CSS selector '+selector}}
+    if(named){
+      list=list.filter(e=>seen(e)&&names(e).includes(norm(named[3])))
+      list=list.filter(e=>!list.some(o=>o!==e&&e.contains(o)))
+    }else if(list.length>1){const shown=list.filter(seen);if(shown.length===1)list=shown}
+    if(list.length>1){
+      if(Date.now()<expires-limit/2){await wait(90);continue}
+      return {ok:false,invalid:'Ambiguous selector '+selector}
+    }
+    el=list[0]
+    const visible=!!el&&seen(el)
+    if(op==='hidden'){actual=!visible;ok=actual}
+    else if(el){
+      if(['text','contains'].includes(op)&&el.matches('input,textarea,select'))return {ok:false,invalid:'Use fill or select for entry and value for assertions on '+selector}
+      if(action){
+        // Server-rendered React controls ignore input until hydration attaches props.
+        const hydrating=(window.next||window.__next_f)&&!Object.keys(el).some(k=>k.startsWith('__reactProps'))
+        if(!visible||el.disabled||hydrating&&Date.now()<expires-400){await wait(80);continue}
+        const link=el.closest('a[href]')
+        if(el.matches('input[type=file],input[type=password],a[target],a[download]')||link&&link.origin!==location.origin)return {ok:false,invalid:'Unsupported control'}
+        el.scrollIntoView({block:'nearest'});el.focus()
+        if(op==='click')el.click()
+        if(op==='check'||op==='uncheck'){if(el.checked!==(op==='check'))el.click()}
+        if(op==='fill'||op==='select'){
+          if(op==='fill'&&el.isContentEditable){document.execCommand('selectAll');document.execCommand('insertText',false,value)}
+          else{
             const set=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value')?.set
-            if(!set)return {ok:false,invalid:'Not a form input',checks}
+            if(!set)return {ok:false,invalid:'Not a form input'}
+            if(op==='select'&&![...(el.options||[])].some(o=>o.value===value))return {ok:false,invalid:'No option with value '+value+' in '+selector}
             set.call(el,value)
             el.dispatchEvent(new Event('input',{bubbles:true}))
             el.dispatchEvent(new Event('change',{bubbles:true}))
           }
-          if(op==='enter'&&el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})))el.form?.requestSubmit()
-          ok=true;await wait(160)
-        }else if(op==='value'){actual=el.value??el.innerText?.trim();ok=actual===value}
-        else if(op==='text'||op==='contains'){actual=(el.innerText??el.textContent).trim();ok=visible&&(op==='text'?actual===value:actual.includes(value))}
-        else {
-          actual=({visible,checked:el.checked,unchecked:el.checked===false,disabled:el.disabled,enabled:!el.disabled&&visible,fits:visible&&r.left>=0&&r.right<=innerWidth&&el.scrollWidth<=el.clientWidth+1})[op]
-          ok=actual===true
         }
+        if(op==='enter'&&el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,bubbles:true,cancelable:true})))el.form?.requestSubmit()
+        ok=true;await wait(160)
+      }else if(op==='value'){actual=el.value??el.innerText?.trim();ok=actual===value}
+      else if(op==='text'||op==='contains'){actual=(el.innerText??el.textContent).trim();ok=visible&&(op==='text'?actual===value:actual.includes(value))}
+      else {
+        const r=el.getBoundingClientRect()
+        actual=({visible,checked:el.checked,unchecked:el.checked===false,disabled:el.disabled,enabled:!el.disabled&&visible,fits:visible&&r.left>=0&&r.right<=innerWidth&&el.scrollWidth<=el.clientWidth+1})[op]
+        ok=actual===true
       }
-      if(!ok)await wait(90)
-    }while(!ok&&Date.now()<expires)
-    if(!action)checks.push({index,op,selector,ok,actual:String(actual).slice(0,200)})
-    if(!ok)return {ok:false,at:index,checks,...(!el&&op!=='hidden'||action?{invalid:'Missing or unavailable '+selector}:{})}
-  }
-  return {ok:true,checks}
+    }
+    if(!ok)await wait(90)
+  }while(!ok&&Date.now()<expires)
+  if(ok)return {ok,...(!action?{actual:String(actual).slice(0,200)}:{})}
+  return {ok:false,actual:String(actual).slice(0,200),...(!el&&!['hidden','url'].includes(op)||action?{invalid:'Missing or unavailable '+selector}:{})}
 }
-async function listen(handler){
+const limitFor=p=>Math.max(500,(p?.stepSeconds||(p?.serve?10:2.5))*1000)
+// The Desktop copy keeps its position on the host, so a page load continues the test.
+async function stagedReplay({steps,from,checks,status,limit},run,endpoint){
+  const post=(path,data)=>fetch(endpoint+path,{method:'POST',body:JSON.stringify(data)})
+  let leaving=false
+  addEventListener('pagehide',()=>{leaving=true})
+  const halt=()=>new Promise(()=>{})
+  const finish=async r=>{if(leaving)await halt();await post('',{...r,checks})}
+  if(from>0&&steps[from-1].op==='goto'&&status>=400)return finish({ok:false,at:from-1})
+  await new Promise(r=>setTimeout(r,300))
+  for(let index=from;index<steps.length;index++){
+    const s=steps[index],action=['fill','click','select','check','uncheck','enter','goto'].includes(s.op)
+    if(action)await post('/step',{from:index+1,checks})
+    if(s.op==='goto'){location.assign(s.value);await halt()}
+    const r=await run({s,limit})
+    if(leaving)await halt()
+    if(!action)checks.push({index,op:s.op,selector:s.selector,ok:r.ok,actual:r.actual??''})
+    if(!r.ok)return finish({ok:false,at:index,...(r.invalid?{invalid:r.invalid}:{})})
+  }
+  await finish({ok:true})
+}
+async function listen(handler,upgrade){
   const srv=http.createServer((req,res)=>{handler(req,res).catch(()=>{res.writeHead(500);res.end()})})
   await new Promise((resolve,reject)=>srv.on('error',reject).listen(0,'127.0.0.1',resolve))
-  return {origin:'http://127.0.0.1:'+srv.address().port,close(){srv.close();srv.closeAllConnections()}}
+  const sockets=new Set()
+  srv.on('upgrade',(req,socket)=>{
+    if(!upgrade)return socket.destroy()
+    sockets.add(socket);socket.on('close',()=>sockets.delete(socket))
+    upgrade(req,socket)
+  })
+  return {origin:'http://127.0.0.1:'+srv.address().port,close(){srv.close();srv.closeAllConnections();for(const s of sockets)s.destroy()}}
 }
-export async function host(folder,profile,stage,runProcess){
-  let backend,child
-  if(profile.serve){
-    const temp=await listen(async()=>{})
-    backend=temp.origin;temp.close()
-    const argv=profile.serve.map(x=>x.replaceAll('{port}',new URL(backend).port))
-    child=runProcess(folder,argv)
-    try{
-      for(let i=0;;i++){
-        if(child.exitCode!==null||i>160)throw Error('Local server failed readiness')
-        if(await fetch(backend+(profile.health||'/'),{signal:AbortSignal.timeout(600),redirect:'manual'}).then(r=>r.ok,()=>false))break
-        await wait(150)
-      }
-    }catch(e){child.stop();throw e}
+async function signIn(backend,login,jar){
+  if(!login)return
+  for(let n=0;;n++){
+    const r=await fetch(backend+login.path,{method:login.method||'POST',headers:{'content-type':'application/json',origin:backend,...login.headers},body:login.body===undefined?undefined:JSON.stringify(login.body),redirect:'manual',signal:AbortSignal.timeout(120000)})
+    if(r.status>=500&&n<10){await wait(500*(n+1));continue}
+    if(r.status>=400)throw Error('Test sign-in failed with status '+r.status)
+    for(const c of r.headers.getSetCookie())remember(jar,c)
+    const body=await r.json().catch(()=>null)
+    for(const c of Array.isArray(body?.cookies)?body.cookies:[])if(c?.name)jar.set(String(c.name),String(c.value))
+    if(!jar.size)throw Error('Test sign-in returned no cookies')
+    return
   }
-  const key=randomUUID(), endpoint='/__qa/'+key
-  let receipt, injected=false
+}
+function remember(jar,line){
+  const [pair,...attrs]=line.split(';'),i=pair.indexOf('=')
+  if(i<1)return
+  const name=pair.slice(0,i).trim()
+  if(attrs.some(a=>/^\s*max-age=0\s*$/i.test(a)))jar.delete(name)
+  else jar.set(name,pair.slice(i+1).trim())
+}
+export async function freePort(){
+  const temp=await listen(async()=>{}),port=new URL(temp.origin).port
+  temp.close()
+  return port
+}
+export async function ready(backend,profile,child,seconds){
+  const end=Date.now()+seconds*1000
+  for(;;){
+    if(child.exitCode!==null||child.signalCode||Date.now()>end)throw Error('Local server failed readiness'+(child.tail?.()?'. '+child.tail():''))
+    if(await fetch(backend+(profile.health||'/'),{signal:AbortSignal.timeout(15000),redirect:'manual'}).then(r=>r.status<400,()=>false))return
+    await wait(200)
+  }
+}
+export async function host(folder,profile,stage,runProcess,running){
+  let backend=running,child
+  if(profile.serve&&!backend){
+    const port=await freePort()
+    backend='http://127.0.0.1:'+port
+    child=runProcess(folder,profile.serve.map(x=>x.replaceAll('{port}',port)))
+    try{await ready(backend,profile,child,profile.startSeconds||30)}catch(e){child.stop();throw e}
+  }
+  const jar=new Map()
+  try{if(backend)await signIn(backend,profile.login,jar)}catch(e){child?.stop();throw e}
+  const key=randomUUID(), endpoint='/__qa/'+key, id=token()
+  let receipt, progress={from:0,checks:[]}
+  if(stage)stage=expand(stage,id)
+  const csp="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; worker-src 'none'; sandbox allow-same-origin allow-scripts allow-forms"
+  const inject=(content,code)=>{
+    const data=JSON.stringify({...progress,steps:stage.steps,status:code,limit:limitFor(profile)}).replaceAll('<','\\u003c')
+    const script='window.addEventListener("load",()=>{('+stagedReplay.toString()+')('+data+','+runStep.toString()+',"'+endpoint+'").catch(e=>fetch("'+endpoint+'",{method:"POST",body:JSON.stringify({invalid:String(e)})}))})'
+    return Buffer.concat([content,Buffer.from('<script>'+script+'</script>')])
+  }
   const srv=await listen(async(req,res)=>{
     const u=new URL(req.url,srv.origin)
     const fail=()=>{res.writeHead(404);res.end()}
     if(u.origin!==srv.origin||req.headers.host!==u.host)return fail()
-    if(u.pathname===endpoint&&req.method==='POST'&&req.headers.origin===srv.origin){
+    if(u.pathname.startsWith(endpoint)&&req.method==='POST'&&req.headers.origin===srv.origin){
       let s='';for await(const chunk of req){s+=chunk;if(s.length>16000)return fail()}
-      receipt=JSON.parse(s);res.end('ok');return
+      if(u.pathname===endpoint+'/step')progress=JSON.parse(s)
+      else receipt=mask(JSON.parse(s),id)
+      res.end('ok');return
+    }
+    const page=['document','iframe',undefined].includes(req.headers['sec-fetch-dest'])
+    if(backend){
+      const headers={...req.headers,host:new URL(backend).host,'accept-encoding':'identity'}
+      if(headers.origin===srv.origin)headers.origin=backend
+      if(headers.referer?.startsWith(srv.origin))headers.referer=backend+headers.referer.slice(srv.origin.length)
+      const cookies=new Map((req.headers.cookie||'').split(/;\s*/).filter(c=>c.includes('=')).map(c=>[c.slice(0,c.indexOf('=')),c.slice(c.indexOf('=')+1)]))
+      for(const [k,v] of jar)cookies.set(k,v)
+      if(cookies.size)headers.cookie=[...cookies].map(([k,v])=>k+'='+v).join('; ')
+      delete headers.connection
+      await new Promise((resolve,reject)=>{
+        const up=http.request(backend+u.pathname+u.search,{method:req.method,headers},async r=>{
+          try{
+            const out={...r.headers,'cache-control':'no-store','content-security-policy':csp}
+            for(const k of ['x-frame-options','content-security-policy-report-only','strict-transport-security','connection','transfer-encoding','keep-alive'])delete out[k]
+            for(const c of r.headers['set-cookie']||[])remember(jar,c)
+            if(out.location){const to=new URL(out.location,backend);if(to.origin===backend||to.port===new URL(backend).port&&/^(localhost|127\.0\.0\.1)$/.test(to.hostname))out.location=to.pathname+to.search+to.hash}
+            if(stage&&page&&r.statusCode!==304&&!(r.statusCode>=300&&r.statusCode<400)&&r.headers['content-type']?.includes('text/html')){
+              const body=[];for await(const b of r)body.push(b)
+              delete out['content-length'];delete out.etag
+              res.writeHead(r.statusCode,out);res.end(inject(Buffer.concat(body),r.statusCode))
+            }else{res.writeHead(r.statusCode,out);r.on('error',()=>res.destroy());r.pipe(res)}
+            resolve()
+          }catch(e){reject(e)}
+        })
+        up.on('error',reject)
+        // An abandoned page must also release its upstream stream.
+        res.on('close',()=>up.destroy())
+        req.pipe(up)
+      })
+      return
     }
     const pathname=decodeURIComponent(u.pathname)
     if(pathname.split('/').some(x=>x.startsWith('.'))||pathname.includes('\\'))return fail()
-    let content,type,code=200
-    if(backend){
-      const body=[]
-      for await(const b of req)body.push(b)
-      const r=await fetch(backend+u.pathname+u.search,{method:req.method,headers:{'content-type':req.headers['content-type']||'text/plain'},body:body.length?Buffer.concat(body):undefined,redirect:'manual',signal:AbortSignal.timeout(10000)})
-      code=r.status;type=r.headers.get('content-type');content=Buffer.from(await r.arrayBuffer())
-    }else{
-      const f=path.join(folder,pathname.endsWith('/')?pathname+'index.html':pathname)
-      if(!f.startsWith(folder+'/')||!fs.statSync(f,{throwIfNoEntry:false})?.isFile()||fs.realpathSync(f)!==f)return fail()
-      type=mime[f.split('.').pop()];if(!type)return fail()
-      content=fs.readFileSync(f)
-    }
-    if(stage&&type?.includes('text/html')&&!injected){
-      injected=true
-      const data=JSON.stringify(stage).replaceAll('<','\\u003c')
-      const script='window.addEventListener("load",async()=>{let result;try{result=await ('+replay.toString()+')('+data+')}catch(e){result={invalid:String(e)}}await fetch("'+endpoint+'",{method:"POST",body:JSON.stringify(result)})})'
-      content=Buffer.concat([content,Buffer.from('<script>'+script+'</script>')])
-    }
-    res.writeHead(code,{'Content-Type':type||'application/octet-stream','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; worker-src 'none'; sandbox allow-same-origin allow-scripts allow-forms"})
+    const f=path.join(folder,pathname.endsWith('/')?pathname+'index.html':pathname)
+    if(!f.startsWith(folder+'/')||!fs.statSync(f,{throwIfNoEntry:false})?.isFile()||fs.realpathSync(f)!==f)return fail()
+    const type=mime[f.split('.').pop()]
+    if(!type)return fail()
+    let content=fs.readFileSync(f)
+    if(stage&&page&&type.includes('text/html'))content=inject(content,200)
+    res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','Content-Security-Policy':csp})
     res.end(content)
-  })
-  const url=new URL(profile.route||'/',srv.origin)
+  },backend&&((req,socket)=>{
+    // Development servers can hold hydration until their WebSocket connects.
+    if(req.headers.host!==new URL(srv.origin).host||req.headers.origin&&req.headers.origin!==srv.origin)return socket.destroy()
+    const to=new URL(backend),up=net.connect(Number(to.port),to.hostname)
+    const headers={...req.headers,host:to.host,...(req.headers.origin?{origin:backend}:{}),...(jar.size?{cookie:[...jar].map(([k,v])=>k+'='+v).join('; ')}:{})}
+    up.write(req.method+' '+req.url+' HTTP/1.1\r\n'+Object.entries(headers).map(([k,v])=>k+': '+v).join('\r\n')+'\r\n\r\n')
+    for(const [a,b] of [[socket,up],[up,socket]]){a.on('error',()=>b.destroy());a.on('close',()=>b.destroy());a.pipe(b)}
+  }))
+  const url=new URL(stage?.route||profile.route||'/',srv.origin)
   if(url.origin!==srv.origin)throw Error('Route must be local')
-  return {url:url.href,origin:srv.origin,receipt:()=>receipt,close(){srv.close();child?.stop()}}
+  return {url:url.href,origin:srv.origin,limit:limitFor(profile),receipt:()=>receipt,close(){srv.close();child?.stop()}}
 }
-export async function chromiumRun(browser,h,test,image,viewport={width:1100,height:760}){
+// What a person can see and operate, for agents that write selectors.
+export function describe(){
+  const seen=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'}
+  return {url:location.pathname+location.search,title:document.title,body:document.body.innerText.slice(0,5000),regions:[...document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[role=alert],[role=status],h1,h2,h3,main,nav')].filter(seen).slice(0,40).map(x=>x.outerHTML.slice(0,x.outerHTML.indexOf('>')+1).replace(/ (class|style)="[^"]*"/g,'').slice(0,160)+(/^H\d$/.test(x.tagName)||x.getAttribute('role')==='alert'?x.innerText.slice(0,120):'')),controls:[...document.querySelectorAll('input,button,textarea,select,a[href],[role=button],[role=tab],[role=menuitem],[contenteditable=true]')].filter(seen).slice(0,110).map(x=>{
+    const c=x.cloneNode(false);for(const a of [...c.attributes])if(a.name==='class'||a.name==='style'||a.value.length>120)c.removeAttribute(a.name)
+    const label=[...(x.labels||[])].map(l=>l.innerText.trim()).join(' '),text=(x.innerText||'').trim().replace(/\s+/g,' ').slice(0,80)
+    return c.outerHTML.replace(/<\/\w+>$/,'').slice(0,240)+text+(label?' [label: '+label.slice(0,80)+']':'')+(x.tagName==='SELECT'?' [options: '+[...x.options].slice(0,12).map(o=>o.value).join(' | ')+']':'')
+  })}
+}
+async function look(page){
+  for(let n=0;;n++){
+    try{return await page.evaluate(describe)}
+    catch(e){
+      if(n>5||!/context was destroyed|navigation|Cannot find context/i.test(e.message))throw e
+      await page.waitForLoadState('load',{timeout:60000}).catch(()=>{})
+      await page.waitForTimeout(500)
+    }
+  }
+}
+async function drive(page,h,test){
+  const checks=[]
+  await page.waitForTimeout(300)
+  for(const [index,s] of test.steps.entries()){
+    if(s.op==='goto'){
+      const r=await page.goto(h.origin+s.value,{timeout:120000})
+      if(!r||r.status()>=400)return {ok:false,at:index,checks}
+      await page.waitForTimeout(300)
+      continue
+    }
+    const action=actions.includes(s.op)
+    let r
+    for(let n=0;!r;n++){
+      try{r=await page.evaluate(runStep,{s,limit:h.limit||2500})}
+      catch(e){
+        if(n>4||!/context was destroyed|navigation|Cannot find context/i.test(e.message))throw e
+        await page.waitForLoadState('load',{timeout:60000}).catch(()=>{})
+        if(action)r={ok:true}
+      }
+    }
+    if(!action)checks.push({index,op:s.op,selector:s.selector,ok:r.ok,actual:r.actual??''})
+    if(!r.ok)return {ok:false,at:index,checks,...(r.invalid?{invalid:r.invalid}:{})}
+  }
+  return {ok:true,checks}
+}
+export async function chromiumRun(browser,h,test,image,viewport={width:1100,height:760},inspect=false){
   const context=await browser.newContext({viewport,serviceWorkers:'block',acceptDownloads:false})
+  const id=token()
   try{
     await context.route('**/*',r=>new URL(r.request().url()).origin===h.origin?r.continue():r.abort())
     const page=await context.newPage()
-    let errors=0
-    page.on('pageerror',()=>errors++)
-    const response=await page.goto(h.url,{timeout:16000})
+    let errors=0;const problems=[]
+    page.on('pageerror',e=>{errors++;if(problems.length<5)problems.push(String(e.message).slice(0,300))})
+    const active=test&&expand(test,id)
+    const response=await page.goto(active?.route?h.origin+active.route:h.url,{timeout:120000})
     if(!response?.ok())throw Error('Preview did not load')
-    const result=test?await page.evaluate(replay,test):await page.evaluate(()=>({title:document.title,body:document.body.innerText.slice(0,3000),controls:[...document.querySelectorAll('input,button,textarea,select,a,[role=button]')].slice(0,60).map(x=>x.outerHTML.slice(0,240))}))
-    await page.screenshot({path:image,timeout:6000,animations:'disabled'})
-    return {...result,errors}
+    let result
+    if(active)result=await drive(page,h,active)
+    else{await page.waitForTimeout(h.limit>2500?1500:0);result=await look(page)}
+    await page.screenshot({path:image,timeout:15000,animations:'disabled'})
+    if(active&&(inspect||!result.ok))result.page=await look(page).catch(()=>undefined)
+    return {...mask(result,id),errors,...(problems.length?{problems}:{})}
   }finally{await context.close()}
 }
-export async function desktopRun(root,h,image,note){
+export async function desktopRun(root,h,image,note,{patient=true,limit=66000}={}){
+  const started=Date.now()
   const id=randomUUID()
   const request={id,url:h.url,ready:false}
   save(root+'/request.json',request)
   try{
-    let active=0
     for(;;){
       await wait(300)
       const answer=read(root+'/response.json')
@@ -157,9 +327,9 @@ export async function desktopRun(root,h,image,note){
       }
       if(h.receipt()&&!request.ready){
         request.ready=true;save(root+'/request.json',request)
-        note('Waiting for focus','Select the QA browser tab for the screenshot')
+        note(patient?'Waiting for focus':'Running',patient?'Select the QA browser tab for the screenshot':'Desktop replay finished. Comparing results.')
       }
-      if(!request.ready&&++active>220)throw Error('Desktop did not complete replay. Check the QA tab.')
+      if((!request.ready||!patient)&&Date.now()-started>limit)throw Error('Desktop did not complete replay. Check the QA tab.')
     }
   }finally{fs.rmSync(root+'/request.json',{force:true})}
 }

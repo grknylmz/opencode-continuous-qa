@@ -30,7 +30,12 @@ export async function planWork(root,team,evidence,ask){
   }
   const metrics=evidence.assessment?.metrics||{}
   const pending=team.focus===focus&&old.key!==key?[...(team.queue||[])]:[]
-  const item=pending.shift()||await ask('coordinator',instruction,evidence)
+  // Resume unresolved measurements directly. A prior audit may have solved
+  // more than one problem, so reconcile pending lanes against the new baseline.
+  const remaining=technicalTasks(metrics)
+  const next=pending.find(x=>!x.lane||remaining.some(a=>a.lane===x.lane))
+  if(next)pending.splice(pending.indexOf(next),1)
+  const item=next||await ask('coordinator',instruction,evidence)
   const clean=x=>{
     if(typeof x?.journey!=='string'||!x.journey.trim())return
     const files=Array.isArray(x.files)?x.files.filter(f=>typeof f==='string'&&editable(f)&&evidence.sources.paths.includes(f)):[]
@@ -40,13 +45,13 @@ export async function planWork(root,team,evidence,ask){
   if(!current)throw Error('Missing testable journey')
   Object.assign(current,{priority:item.priority,reason:item.reason,next:item.next,covered:item.covered===true})
   const audits=technicalTasks(metrics,item.priority)
-  const selected=audits.find(x=>x.lane===auditLane(item))||(item.covered&&audits[0])
+  const selected=audits.find(x=>x.lane===auditLane(item))||((item.covered||auditLane(item))&&audits[0])
   if(selected)current=selected
   const seen=new Set([current.journey])
   const queue=[]
   for(const raw of [...pending,...(Array.isArray(item.backlog)?item.backlog:[])]){
     const task=clean(raw)
-    if(!task||raw.lane||audits.some(a=>a.lane===auditLane(raw))||seen.has(task.journey)||queue.length>=20)continue
+    if(!task||raw.lane||auditLane(raw)||seen.has(task.journey)||queue.length>=20)continue
     queue.push(task);seen.add(task.journey)
   }
   for(const task of audits)if(task.lane!==current.lane)queue.push(task)
@@ -56,6 +61,9 @@ export async function planWork(root,team,evidence,ask){
 export function advance(root,team,plan,focus,outcome){
   team.focus=focus||''
   team.queue=plan.queue
+  if(plan.lane&&outcome==='passed'){
+    team.queue.push({journey:plan.journey,files:[],lane:plan.lane})
+  }
   if(['failed','rejected'].includes(outcome)&&!team.history.slice(-3).some(h=>h.journey===plan.journey&&['failed','rejected'].includes(h.outcome))){
     team.queue.push({journey:plan.journey,files:plan.files,lane:plan.lane})
   }

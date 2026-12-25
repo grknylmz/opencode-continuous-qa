@@ -10,19 +10,19 @@ export function restore(source,target,expected,name='verified.patch'){
   execFileSync('/usr/bin/git',['apply','--',patch],{cwd:target,env:{PATH:'/usr/bin:/bin',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}})
 }
 export function signature(profile){
-  const {command,serve,route,health,test,benchmark,dependencies}=profile
-  return hash(JSON.stringify({command,serve,route,health,test,benchmark,dependencies}))
+  const {command,serve,route,health,test,benchmark,dependencies,env,services,login,reuse,complete}=profile
+  return hash(JSON.stringify({command,serve,route,health,test,benchmark,dependencies,env,services,login,reuse,complete}))
 }
 export function validateCase(test,web){
   if(typeof test?.title!=='string'||!test.title.trim()||test.title.length>240)throw Error('Invalid test title')
   if(web){
     validate(test)
-    if(!test.steps.some(s=>['text','value','contains','checked','unchecked','enabled','disabled','visible','fits'].includes(s.op)))throw Error('Use a positive assertion')
+    if(!test.steps.some(s=>['text','value','contains','checked','unchecked','enabled','disabled','visible','fits','url'].includes(s.op)))throw Error('Use a positive assertion')
     return
   }
   if(typeof test.input!=='string'||test.input.startsWith('-')||test.input.length>300||typeof test.expected!=='string'||!Number.isInteger(test.exit))throw Error('Invalid CLI test')
 }
-export const caseKey=t=>JSON.stringify(t.steps?.map(s=>[s.op,s.selector,s.value])??[t.input])
+export const caseKey=t=>JSON.stringify(t.steps?[...(t.route?[['route',t.route]]:[]),...t.steps.map(s=>[s.op,s.selector,s.value])]:[t.input])
 export function combine(prior,primary,adjacent,web){
   for(const test of [...prior,primary,adjacent])validateCase(test,web)
   if(caseKey(primary)===caseKey(adjacent))throw Error('Duplicate control')
@@ -34,17 +34,27 @@ export function combine(prior,primary,adjacent,web){
   }
   return tests
 }
-export function laboratory({run,root,profile,files,browser,onCopy,processFor,execute,note}){
+// Development servers rebuild assets on demand, so these counts are not repeatable.
+const volatile=['blockingScripts','replacementWrites','scriptBytes']
+// Addresses and surrounding text can contain record IDs and times on a warm server.
+const outcomes=(r,warm)=>JSON.stringify((r.checks||[]).map(c=>warm&&['url','contains'].includes(c.op)?[c.index,c.ok]:c))
+export function laboratory({run,root,profile,files,browser,onCopy,processFor,execute,note,pool,viewer=()=>true,scope=()=>[]}){
   async function serve(src,test,fn){
+    if(pool){
+      const origin=await pool.backend(/\/(candidate|base)$/.test(src)?'stable':'work',src)
+      const h=await host(src,profile,test,processFor,origin)
+      try{return await fn(h)}finally{h.close()}
+    }
     return onCopy(src,'replay',async cwd=>{
       const h=await host(cwd,profile,test,processFor)
       try{return await fn(h)}finally{h.close()}
     })
   }
-  async function measure(src,label){
-    const out=architecture(src,files)
+  async function measure(src,label,route){
+    const out=architecture(src,files,scope())
     if(browser){
-      const mobile=await serve(src,null,h=>audit(browser,h,run+'/'+label+'-mobile.png'))
+      const mobile=await serve(src,null,h=>audit(browser,h,run+'/'+label+'-mobile.png',{route,distinct:!!pool}))
+      if(pool||profile.serve)for(const k of volatile)delete mobile.metrics[k]
       Object.assign(out.metrics,mobile.metrics)
       out.controls=mobile.controls;out.timing=mobile.timing;out.hints.push(...mobile.hints)
     }
@@ -61,19 +71,29 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     }
     return out
   }
-  async function play(src,test,label,live=false){
+  async function play(src,test,label,live=false,route){
     if(!browser){
       const r=await onCopy(src,'replay',cwd=>execute(cwd,[...profile.command,test.input]))
       if(r.code===null)throw Error('Command crashed')
       return {ok:r.code===test.exit&&r.stdout.trim()===test.expected,exit:r.code,actual:r.stdout.trim().slice(0,500)}
     }
     const image=run+'/'+label+'.png'
-    const result=await serve(src,null,h=>chromiumRun(browser,h,test,image))
-    if(result.invalid)throw Error(result.invalid)
-    if(live){
-      const other=await serve(src,test,h=>desktopRun(root,h,run+'/'+label+'-desktop.png',note))
-      save(run+'/'+label+'-desktop.json',other)
-      if(other.invalid||other.ok!==result.ok||other.at!==result.at||JSON.stringify(other.checks)!==JSON.stringify(result.checks))throw Error('Desktop and independent replay disagree')
+    const result=await serve(src,null,h=>chromiumRun(browser,route?{...h,url:h.origin+route}:h,test,image))
+    if(result.invalid)throw Object.assign(Error(result.invalid),{page:result.page})
+    if(live&&viewer()){
+      let other
+      for(let i=0;i<2;i++){
+        // A closed or hidden tab must not stop the round. Chromium already has a result.
+        try{other=await serve(src,test,h=>desktopRun(root,h,run+'/'+label+'-desktop.png',note,{patient:profile.requireFocus===true,limit:Math.max(66000,test.steps.length*(h.limit+2000))}))}
+        catch(e){
+          if(!/^Desktop (did not complete|capture)|^Missing Desktop/.test(e.message))throw e
+          note('Running','The Desktop tab did not answer. Continuing with the independent Chromium result.',{channel:'Chromium · Desktop tab unavailable'})
+          return result
+        }
+        save(run+'/'+label+'-desktop.json',other)
+        if(!other.invalid&&other.ok===result.ok&&other.at===result.at&&outcomes(other,!!pool)===outcomes(result,!!pool)){result.desktop=true;break}
+        if(i||!pool)throw Error('Desktop and independent replay disagree')
+      }
     }
     return result
   }

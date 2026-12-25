@@ -43,7 +43,11 @@ export async function prove({role,run,parent,trial,edits,first,suiteFailed,basel
         let without=src===parent?prior:(await measure(src,'omit-'+i)).metrics
         // A helper extraction may span non-adjacent lines. A broken half of the
         // extraction cannot serve as its own baseline. Omit the full module instead.
-        if(without.mobileErrors>prior.mobileErrors||without.parseFailures>prior.parseFailures){
+        // Removing a deferred load can also run the optimized script before
+        // its target exists. Require an actual lost blocking-script gain.
+        if(role==='performance'&&without.parseFailures===prior.parseFailures&&without.mobileErrors>prior.mobileErrors&&gains.includes('blockingScripts')&&without.blockingScripts>next.blockingScripts){
+          record.coupled='script timing'
+        }else if(without.mobileErrors>prior.mobileErrors||without.parseFailures>prior.parseFailures){
           if(role!=='architect'||chunks.filter(c=>c.file===chunk.file).length===1)throw Error('Make each measured edit independently testable')
           fs.copyFileSync(parent+'/'+chunk.file,src+'/'+chunk.file)
           record.coupled='module'

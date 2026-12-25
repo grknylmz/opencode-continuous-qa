@@ -1,0 +1,103 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import {execFileSync} from 'node:child_process'
+import {setTimeout as wait} from 'node:timers/promises'
+import {hash,read,save} from './state.mjs'
+import {dependencies,restricted} from './workspace.mjs'
+import {freePort,ready} from './web.mjs'
+
+// Keeps a few sandboxed copies of the project warm across rounds. Starting a
+// large application for every check would take longer than the checks.
+export function createPool({root,dir,profile,track=c=>c}){
+  const home=root+'/slots',pids=home+'/servers.json',slots=new Map()
+  const lockfile=()=>['package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lock'].map(f=>dir+'/'+f).filter(f=>fs.existsSync(f)).map(f=>hash(fs.readFileSync(f))).join()
+  function reap(){
+    for(const {pid,cwd} of read(pids,[])){
+      if(!Number.isInteger(pid)||pid<2)continue
+      try{
+        // Only stop a leftover that still names this private folder.
+        const command=execFileSync('/bin/ps',['-ww','-p',String(pid),'-o','command='],{encoding:'utf8',timeout:3000})
+        if(command.includes(cwd))process.kill(-pid,'SIGKILL')
+      }catch{}
+    }
+    fs.rmSync(pids,{force:true})
+    if(fs.existsSync(home))for(const f of fs.readdirSync(home))if(f.startsWith('scratch-'))fs.rmSync(home+'/'+f,{recursive:true,force:true})
+  }
+  reap()
+  function walk(src,rel='',out=[]){
+    for(const e of fs.readdirSync(src+'/'+rel,{withFileTypes:true})){
+      const f=rel?rel+'/'+e.name:e.name
+      if(e.isDirectory())walk(src,f,out)
+      else if(e.isFile())out.push(f)
+    }
+    return out
+  }
+  function slot(name){
+    if(!slots.has(name)){
+      const cwd=home+'/'+name,mark=home+'/'+name+'.json',lock=lockfile()
+      let saved=read(mark)
+      if(saved.lock!==lock||!fs.existsSync(cwd)){
+        fs.rmSync(cwd,{recursive:true,force:true});fs.mkdirSync(cwd,{recursive:true})
+        saved={lock,files:{}}
+        dependencies(dir,cwd,profile())
+      }
+      slots.set(name,{name,cwd,mark,lock,files:saved.files||{}})
+    }
+    return slots.get(name)
+  }
+  function sync(name,src){
+    const s=slot(name),next={},changed=[]
+    for(const f of walk(src)){
+      const data=fs.readFileSync(src+'/'+f)
+      next[f]=hash(data)
+      if(s.files[f]===next[f]&&fs.existsSync(s.cwd+'/'+f))continue
+      fs.mkdirSync(path.dirname(s.cwd+'/'+f),{recursive:true})
+      fs.writeFileSync(s.cwd+'/'+f,data,{mode:fs.statSync(src+'/'+f).mode&0o755})
+      changed.push(f)
+    }
+    for(const f of Object.keys(s.files))if(!next[f]){fs.rmSync(s.cwd+'/'+f,{force:true});changed.push(f)}
+    s.files=next
+    if(changed.length)save(s.mark,{lock:s.lock,files:next})
+    return changed
+  }
+  function stop(s){
+    for(const c of s.children||[])c.stop()
+    s.children=[];s.origin=undefined
+  }
+  async function start(s){
+    stop(s)
+    const p=profile(),ports={port:await freePort(),port2:await freePort(),port3:await freePort()}
+    const fill=x=>x.replace(/\{(port[23]?)\}/g,(_,k)=>ports[k])
+    const env=Object.fromEntries(Object.entries(p.env||{}).map(([k,v])=>[k,fill(String(v))]))
+    // A cache from an earlier process can keep a development page reloading.
+    for(const f of p.clean||[])if(typeof f==='string'&&!path.isAbsolute(f)&&!f.split('/').includes('..'))fs.rmSync(s.cwd+'/'+f,{recursive:true,force:true})
+    const log=[],file=home+'/'+s.name+'.log'
+    fs.writeFileSync(file,'',{mode:0o600})
+    let written=0
+    const launch=argv=>{
+      const c=track(restricted(s.cwd,argv.map(fill),{env,loopback:p.loopback===true}))
+      const tail=d=>{if(written<4e6){written+=d.length;fs.appendFileSync(file,d)}log.push(d.toString());while(log.length>60)log.shift()}
+      c.stdout.on('data',tail);c.stderr.on('data',tail)
+      c.tail=()=>log.join('').replace(/\x1b\[[0-9;]*m/g,'').trim().slice(-500)
+      s.children.push(c)
+      return c
+    }
+    for(const argv of p.services||[])launch(argv)
+    const child=launch(p.serve)
+    save(pids,[...slots.values()].flatMap(x=>(x.children||[]).map(c=>({pid:c.pid,cwd:x.cwd}))))
+    const origin='http://127.0.0.1:'+ports.port
+    try{await ready(origin,p,child,p.startSeconds||300)}catch(e){stop(s);throw e}
+    s.origin=origin;s.child=child
+  }
+  return {
+    async backend(name,src){
+      const changed=sync(name,src),s=slot(name)
+      const dead=!s.origin||s.child.exitCode!==null||s.child.signalCode
+      if(dead||changed.some(f=>/(^|\/)(package(-lock)?\.json|next\.config\.\w+|vite\.config\.\w+|drizzle\/)/.test(f)))await start(s)
+      else if(changed.length)await wait(1500) // Let the development server notice the edit.
+      return s.origin
+    },
+    async workspace(name,src){sync(name,src);return slot(name).cwd},
+    close(){for(const s of slots.values())stop(s);fs.rmSync(pids,{force:true})}
+  }
+}

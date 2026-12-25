@@ -1,9 +1,13 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import {spawn,spawnSync} from 'node:child_process'
+import {execFileSync,spawn,spawnSync} from 'node:child_process'
 import {hash} from './state.mjs'
 const reject=/(^|\/)(\.[^/]+|node_modules|vendor|coverage|dist|build|__pycache__|target|venv|backups?|secrets?|credentials?|private[-_]keys?|opencode\.jsonc?|id_(rsa|ed25519)|.*\.(?:pem|pfx|crt|key|sqlite\d*|db|env|log|bak|dump|sql|jks))($|\/)/i
 const secret=/(?:-----BEGIN [^\n]*PRIVATE KEY|\b(?:token|secret|password|api[_-]?key)\s*[:=]\s*['"]?[A-Za-z0-9_+./=-]{10,}|\b(?:sk-[a-zA-Z0-9_-]{20,}|gh[pousr]_[a-zA-Z0-9]{20,}))/i
+// Files an agent may read. Everything else can only be used inside the sandbox.
+export const shareable=(f,data)=>!reject.test(f)&&!secret.test(data)
+const never=/(^|\/)(node_modules|\.git|\.env[^/]*|id_(rsa|ed25519)|[^/]*\.(?:pem|pfx|key|jks|sqlite\d*))($|\/)/i
 export function diagnostic(text){
   return text.split('\n').filter(line=>!secret.test(line)).join('\n').slice(-2600)
 }
@@ -13,18 +17,20 @@ export function detectTests(base,files,p){
   const tests=Object.keys(files).filter(f=>/^(?:test|tests)\/[\w./-]+\.test\.[mc]?js$/.test(f))
   if(tests.length&&tests.every(f=>/['"]node:test['"]/.test(fs.readFileSync(base+'/'+f,'utf8'))))p.test=['node','--test',...tests]
 }
-export function snapshot(dir,to,exclude=[]){
+// `complete` keeps every tracked file except keys and environment files, for
+// applications that cannot start from a filtered copy.
+export function snapshot(dir,to,exclude=[],complete=false){
   const files={},git=spawnSync('/usr/bin/git',['-C',dir,'ls-files','-z','--cached','--others','--exclude-standard'],{maxBuffer:16777216})
   let bytes=0
   function visit(rel){
-    if(reject.test(rel)||exclude.some(x=>rel===x||rel.startsWith(x+'/'))||rel.includes('..')||/[\x00-\x1f]/.test(rel))return
+    if((complete?never:reject).test(rel)||exclude.some(x=>rel===x||rel.startsWith(x+'/'))||rel.includes('..')||/[\x00-\x1f]/.test(rel))return
     const f=path.join(dir,rel), s=fs.lstatSync(f,{throwIfNoEntry:false})
     if(!s||s.isSymbolicLink()||fs.realpathSync(f)!==f)return
     if(s.isDirectory()){if(git.status!==0)for(const item of fs.readdirSync(f))visit(rel+'/'+item);return}
     if(!s.isFile()||s.size>16*1024*1024)return
-    if((bytes+=s.size)>300*1024*1024)throw Error('Project exceeds 300 MiB. Select a smaller folder or set profile exclusions.')
+    if((bytes+=s.size)>(complete?1500:300)*1024*1024)throw Error('Project is too large. Select a smaller folder or set profile exclusions.')
     const data=fs.readFileSync(f)
-    if(!data.includes(0)&&secret.test(data.toString()))return
+    if(!complete&&!data.includes(0)&&secret.test(data.toString()))return
     files[rel]=hash(data)
     if(to){
       fs.mkdirSync(path.dirname(path.join(to,rel)),{recursive:true})
@@ -36,22 +42,37 @@ export function snapshot(dir,to,exclude=[]){
 }
 const sourceExt=/\.(?:html?|css|scss|js|ts|jsx|tsx|mjs|cjs|vue|svelte|py|rb|go|rs|java|swift|php|kt|cs|cpp|c|h|dart|ex|clj|lua)$/i
 export const editable=f=>sourceExt.test(f)&&!/(^|[/.\-_])(tests?|specs?|fixtures?|config|migrations?|deploy|scripts|infra|auth|security|ci|vendor|generated|snapshots?|baselines?|min)([/.\-_]|$)/i.test(f)
-export function context(base,files,focus=''){
-  const terms=focus.toLowerCase().split(/[^a-z0-9]+/).filter(x=>x.length>3)
+// `files` come first and nearly complete, because an edit must quote them exactly.
+export function context(base,files,focus='',{scope=[],files:wanted=[],limit=37000}={}){
+  const terms=[...new Set(focus.toLowerCase().split(/[^a-z0-9]+/).filter(x=>x.length>3))]
   const score=s=>terms.reduce((n,t)=>n+(s.includes(t)?1:0),/^(index\.html|app\.|src\/app|README|AGENTS)/i.test(s)?5:0)
-  const names=Object.keys(files).filter(f=>sourceExt.test(f)||/(^|\/)(README.md|AGENTS.md|package.json)$/.test(f))
-  const rows=names.slice(0,2500).map(f=>{
-    const data=fs.readFileSync(path.join(base,f),'utf8').slice(0,60000)
-    return {f,data,rank:score(f)+score(data.toLowerCase())}
-  }).sort((a,b)=>b.rank-a.rank)
+  const inScope=f=>!scope.length||scope.some(x=>f===x||f.startsWith(x.replace(/\/$/,'')+'/'))
+  const all=Object.keys(files).filter(f=>sourceExt.test(f)||/(^|\/)(README.md|AGENTS.md|package.json)$/.test(f))
+  const names=all.filter(f=>wanted.includes(f)||!f.includes('/')&&!sourceExt.test(f)||inScope(f))
+  const rows=[...names.filter(f=>wanted.includes(f)),...names.filter(f=>!wanted.includes(f)).slice(0,2500)].map(f=>{
+    const data=fs.readFileSync(path.join(base,f),'utf8')
+    if(!shareable(f,data))return
+    const text=data.slice(0,wanted.includes(f)?120000:60000)
+    return {f,data:text,rank:(wanted.includes(f)?1000:0)+2*score(f.toLowerCase())+score(f)+score(text.toLowerCase())}
+  }).filter(Boolean).sort((a,b)=>b.rank-a.rank)
   const excerpt={}
-  let left=37000
+  let left=limit
   for(const {f,data} of rows){
     if(left<100)break
-    excerpt[f]=data.slice(0,Math.min(left,12000))
+    excerpt[f]=data.slice(0,Math.min(left,wanted.includes(f)?120000:12000))
     left-=excerpt[f].length
   }
-  return {paths:names.slice(0,160),excerpt}
+  return {paths:rows.map(r=>r.f).slice(0,scope.length?700:160),excerpt}
+}
+// A size-bounded outline from which the coordinator chooses the area to work on.
+export function outline(files){
+  const count={}
+  for(const f of Object.keys(files))if(sourceExt.test(f)){
+    const parts=f.split('/').slice(0,-1)
+    for(let i=1;i<=Math.min(4,parts.length);i++){const d=parts.slice(0,i).join('/');count[d]=(count[d]||0)+1}
+  }
+  const routes=Object.keys(files).filter(f=>/(^|\/)(page|route|index)\.(tsx|jsx|ts|js|vue|svelte|html)$/.test(f)&&!/(^|\/)(tests?|api)\//.test(f))
+  return {source:Object.keys(files).filter(f=>sourceExt.test(f)).length,directories:Object.entries(count).sort((a,b)=>b[1]-a[1]).slice(0,500).map(([d,n])=>d+' ('+n+')'),routes:routes.slice(0,300)}
 }
 export function applyEdits(folder,files,edits){
   if(!Array.isArray(edits)||!edits.length||edits.length>10)throw Error('Require 1–10 exact replacements')
@@ -60,12 +81,13 @@ export function applyEdits(folder,files,edits){
     const f=path.join(folder,file)
     if(fs.realpathSync(f)!==f)throw Error('Symlink rejected')
     const before=fs.readFileSync(f,'utf8')
+    if(!shareable(file,before))throw Error('Disallowed edit to '+file)
     if(before.split(find).length!==2)throw Error('Expected exactly one occurrence in '+file)
     fs.writeFileSync(f,before.replace(find,()=>replace))
   }
 }
 function git(cwd,args,allowed=[0]){
-  const res=spawnSync('/usr/bin/git',args,{cwd,encoding:'utf8',maxBuffer:4000000,env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}})
+  const res=spawnSync('/usr/bin/git',args,{cwd,encoding:'utf8',maxBuffer:64000000,env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}})
   if(!allowed.includes(res.status))throw Error('git '+args[0]+': '+res.stderr)
   return res.stdout
 }
@@ -80,13 +102,26 @@ export function patch(run,edits){
   git(run+'/base',['apply','--check',run+'/proposal.diff'])
   return diff
 }
-export function restricted(cwd,args){
+// Ports already in use belong to the person's other software. Keep them unreachable.
+function busyPorts(){
+  try{
+    const out=execFileSync('/usr/sbin/lsof',['-nP','-iTCP','-sTCP:LISTEN','-Fn'],{encoding:'utf8',timeout:8000,stdio:['ignore','pipe','ignore']})
+    return [...new Set([...out.matchAll(/^n.*:(\d+)$/gm)].map(m=>m[1]))]
+  }catch(e){throw Error('Could not list local ports to isolate the sandbox: '+e.message)}
+}
+export function restricted(cwd,args,{env={},loopback=false}={}){
   if(!Array.isArray(args)||!args.length||!args.every(a=>typeof a==='string'))throw Error('Use an argv array in profile.json')
-  const tmp=fs.mkdtempSync(path.dirname(cwd)+'/scratch-')
+  // Short on purpose. Unix socket paths are limited to 104 bytes.
+  const tmp=fs.mkdtempSync(fs.realpathSync(os.tmpdir())+'/q-')
   const quote=s=>JSON.stringify(s)
   const paths=[cwd,tmp,'/usr','/System','/Library','/private/etc','/private/var/db','/dev','/opt/homebrew','/bin','/sbin',path.dirname(path.dirname(process.execPath))]
-  const rules='(version 1)(allow default)(deny file-read-data)(allow file-read-data (literal "/") '+paths.map(p=>'(subpath '+quote(p)+')').join(' ')+')(deny file-write*)(allow file-write* (subpath '+quote(cwd)+')(subpath '+quote(tmp)+')(literal "/dev/null"))(deny network*)(allow network-inbound network-bind (local ip "localhost:*"))'
-  return spawn('/usr/bin/sandbox-exec',['-p',rules,...args],{cwd,detached:true,env:{PATH:path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',HOME:tmp,TMPDIR:tmp,CI:'1',HOST:'127.0.0.1'},stdio:['ignore','pipe','pipe']})
+  const rules='(version 1)(allow default)(deny file-read-data)(allow file-read-data (literal "/") '+paths.map(p=>'(subpath '+quote(p)+')').join(' ')+')(deny file-write*)(allow file-write* (subpath '+quote(cwd)+')(subpath '+quote(tmp)+')(literal "/dev/null"))(deny network*)(allow network-inbound network-bind (local ip "localhost:*"))(allow network* (subpath '+quote(tmp)+'))'+
+    (loopback?'(allow network-outbound (remote ip "localhost:*"))'+busyPorts().map(p=>'(deny network-outbound (remote ip "localhost:'+p+'"))').join(''):'')
+  const child=spawn('/usr/bin/sandbox-exec',['-p',rules,...args],{cwd,detached:true,env:{PATH:path.dirname(process.execPath)+':/opt/homebrew/bin:/usr/bin:/bin',HOME:tmp,TMPDIR:tmp,CI:'1',HOST:'127.0.0.1',...env},stdio:['ignore','pipe','pipe']})
+  const clear=()=>fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3})
+  child.once('close',()=>{try{clear()}catch{}})
+  child.once('error',()=>{try{clear()}catch{}})
+  return child
 }
 
 // Recognize standard local dev servers. No dependency installation or package lifecycle hooks.
@@ -108,6 +143,6 @@ export function dependencies(dir,cwd,p){
   if(!p.dependencies)return
   const src=dir+'/node_modules'
   if(!fs.existsSync(src)||fs.realpathSync(src)!==src)throw Error('A local node_modules folder is required')
-  const result=spawnSync('/bin/cp',['-cR',src,cwd+'/node_modules'],{timeout:60000})
+  const result=spawnSync('/bin/cp',['-cR',src,cwd+'/node_modules'],{timeout:900000})
   if(result.status!==0)throw Error('Could not clone local dependencies into the test sandbox')
 }

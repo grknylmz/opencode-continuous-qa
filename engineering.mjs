@@ -12,7 +12,7 @@ const lanes={
   fixer:'Repair the documented, reproduced failure. Check every later assertion too. The run stops at the first discrepancy. Supply the entire fix for this one behavior against the original source even on retry. Preserve the passing control.',
   architect:'Remove duplicate function logic, cycles or excessive branching as indicated by measurements. Preserve exports. For equivalent functions keep one implementation and let the other call it.',
   ux:'Fix measured mobile overflow, small targets under 24px, or missing accessible names. Keep all controls visible. If overflowPixels is positive, fit the main layout into the 390px viewport using responsive CSS. Check the measured element edges and account for margins outside a percentage width. Do not hide overflowing content. Prefer an aria-label on an unlabeled control when appropriate. Avoid incidental typography or color changes.',
-  performance:'Reduce measured startup cost. blockingScripts counts synchronous external scripts in head. replacementWrites counts node replacements up to load. Keep the final content. Address any remaining synchronous head scripts with safe defer when compatible. For benchmark reduce median cost by at least 10%. For scriptBytes save at least 5% and 1024 bytes.'
+  performance:'Reduce measured startup cost. Prefer adding defer to the existing script tag in place. If code touches the DOM inside a load or DOMContentLoaded listener, preserve the listener and minimize only the repeated work inside it. Each edit must also function independently. Do not change unrelated imports, exports or formatting. blockingScripts counts synchronous external scripts in head. replacementWrites counts node replacements up to load. Keep the final content. Address any remaining synchronous head scripts with safe defer when compatible. For benchmark reduce median cost by at least 10%. For scriptBytes save at least 5% and 1024 bytes.'
 }
 export async function engineer(env){
   const {root,dir,run,profile,base,files,fingerprint,browser,ask,note,existing,live,current}=env
@@ -98,6 +98,9 @@ export async function engineer(env){
           if(!control.ok||control.errors)throw Error('Saved control no longer passes')
           note('Designer','Rechecked a distinct saved control before freezing tests',{savedControl:saved.title})
         }
+        lockCases()
+        note('Reproduce',tests[0].title,{testCount:tests.length})
+        first=await play(candidate,tests[0],'before',live)
         break
       }catch(e){
         if(i||!current()||e.message.includes('Daily model call limit'))throw e
@@ -105,11 +108,10 @@ export async function engineer(env){
         note('Designer','Regenerating an invalid test before locking assertions')
       }
     }
-    lockCases()
+    if(browser)note('Visual review','Inspecting the baseline image and locked primary case')
     visual=browser?await ask('visual','Review this mobile image. Return {"observed":"...","issues":["..."],"imageReceived":true}. The imageReceived flag means the image was delivered, regardless of UI quality. Set false only if no image was received.',{},run+'/before-mobile.png'):undefined
     if(browser&&(visual?.imageReceived!==true||!visual.observed))throw Error('Visual review unavailable')
     note('Reproduce',tests[0].title,{visual,testCount:tests.length})
-    first=await play(candidate,tests[0],'before',live)
     repeat=await play(candidate,tests[0],'reproduce')
     save(run+'/baseline-checks.json',{first,repeat,control})
     results.push({label:'primary',ok:first.ok},{label:'repeat',ok:repeat.ok},{label:'control',ok:control.ok})
@@ -154,6 +156,10 @@ export async function engineer(env){
           if(!evidenceOfChange.removed)break
           removed.push(evidenceOfChange.removed)
           note('Revising','Removed an unnecessary edit. Rechecking the smaller change.')
+        }
+        if(role==='performance'&&browser){
+          const loaded=await play(trial,null,'startup')
+          if(loaded.body!==view.body||loaded.errors>view.errors)throw Error('Startup changed initial page content or introduced an error')
         }
         const checks=await verify(trial,tests,'trial-'+role)
         const passed=await checkSuite(trial)

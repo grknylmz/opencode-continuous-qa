@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {parse} from '@babel/parser'
-import {editable} from './workspace.mjs'
+import {hash} from './state.mjs'
+import {editable,shareable} from './workspace.mjs'
 
 const lanes={
   architect:['duplicateBodies','complexityExcess','cyclicModules'],
@@ -27,55 +28,70 @@ export function guard(before,after,role){
 }
 
 // Parse product modules only. Strip comments and whitespace via token locations.
-export function architecture(folder,files){
+// Results are keyed by content, so a small edit does not re-parse a large project.
+const parsed=new Map()
+function analyze(f,code){
+  const key=f+'\0'+hash(code)
+  if(parsed.has(key))return parsed.get(key)
+  const out={bodies:[],specs:[],complex:[],failed:false}
+  if(parsed.size>20000)parsed.clear()
+  parsed.set(key,out)
+  let ast
+  try{ast=parse(code,{sourceType:'unambiguous',tokens:true,plugins:[...(f.endsWith('ts')||f.endsWith('tsx')?['typescript']:[]),...(!f.endsWith('.ts')?['jsx']:[]),'decorators-legacy']})}
+  catch{out.failed=true;return out}
+  for(const node of ast.program.body){
+    const spec=node.source?.value
+    if(spec?.startsWith('.')&&node.importKind!=='type'&&node.exportKind!=='type')out.specs.push(spec)
+  }
+  const tokens=ast.tokens.filter(x=>typeof x.type!=='string')
+  function walk(node,fn){
+    if(!node?.type)return
+    const isFn=['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression','ClassMethod','ObjectMethod'].includes(node.type)
+    if(isFn){
+      fn={branches:0,where:f+':'+node.loc.start.line}
+      const b=node.body
+      let l=0,r=tokens.length
+      while(l<r){const i=(l+r)>>1;if(tokens[i].start<b.start)l=i+1;else r=i}
+      const text=[]
+      for(;l<tokens.length&&tokens[l].end<=b.end;l++)text.push(code.slice(tokens[l].start,tokens[l].end))
+      if(text.length>=12)out.bodies.push([hash(JSON.stringify(text)),fn.where])
+    }
+    if(fn&&/^(IfStatement|For.*Statement|WhileStatement|DoWhileStatement|SwitchCase|ConditionalExpression|CatchClause|LogicalExpression)$/.test(node.type))fn.branches++
+    for(const v of Object.values(node)){
+      if(Array.isArray(v)){for(const child of v)walk(child,fn)}
+      else if(v?.type)walk(v,fn)
+    }
+    if(isFn&&fn.branches>8)out.complex.push([fn.branches,fn.where])
+  }
+  walk(ast.program)
+  return out
+}
+export function architecture(folder,files,scope=[]){
   const bodies=new Map(),edges=new Map(),hints=[],m={duplicateBodies:0,complexityExcess:0,cyclicModules:0,parseFailures:0}
   const extensions=['.js','.mjs','.cjs','.ts','.tsx','.jsx']
   for(const f of Object.keys(files)){
+    if(scope.length&&!scope.some(x=>f===x||f.startsWith(x.replace(/\/$/,'')+'/')))continue
     if(!editable(f)||!extensions.includes(path.extname(f))||fs.statSync(folder+'/'+f).size>500000)continue
     const code=fs.readFileSync(folder+'/'+f,'utf8')
-    let ast
-    try{ast=parse(code,{sourceType:'unambiguous',tokens:true,plugins:[...(f.endsWith('ts')||f.endsWith('tsx')?['typescript']:[]),...(!f.endsWith('.ts')?['jsx']:[]),'decorators-legacy']})}
-    catch{m.parseFailures++;continue}
-    const deps=[]
-    for(const node of ast.program.body){
-      const spec=node.source?.value
-      if(!spec?.startsWith('.')||node.importKind==='type'||node.exportKind==='type')continue
+    if(!shareable(f,code))continue
+    const a=analyze(f,code)
+    if(a.failed){m.parseFailures++;continue}
+    edges.set(f,a.specs.map(spec=>{
       const root=path.join(path.dirname(f),spec)
-      const found=[root,...extensions.flatMap(x=>[root+x,root+'/index'+x])].find(x=>Object.hasOwn(files,x))
-      if(found)deps.push(found)
+      return [root,...extensions.flatMap(x=>[root+x,root+'/index'+x])].find(x=>Object.hasOwn(files,x))
+    }).filter(Boolean))
+    for(const [key,where] of a.bodies){
+      if(bodies.has(key)){m.duplicateBodies++;hints.push('Same function body in '+bodies.get(key)+' and '+where)}
+      else bodies.set(key,where)
     }
-    edges.set(f,deps)
-    const tokens=ast.tokens.filter(x=>typeof x.type!=='string')
-    function walk(node,fn){
-      if(!node?.type)return
-      const isFn=['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression','ClassMethod','ObjectMethod'].includes(node.type)
-      if(isFn){
-        fn={branches:0,where:f+':'+node.loc.start.line}
-        const b=node.body
-        let l=0,r=tokens.length
-        while(l<r){const i=(l+r)>>1;if(tokens[i].start<b.start)l=i+1;else r=i}
-        const text=[]
-        for(;l<tokens.length&&tokens[l].end<=b.end;l++)text.push(code.slice(tokens[l].start,tokens[l].end))
-        if(text.length>=12){
-          const key=JSON.stringify(text)
-          if(bodies.has(key)){m.duplicateBodies++;hints.push('Same function body in '+bodies.get(key)+' and '+fn.where)}
-          else bodies.set(key,fn.where)
-        }
-      }
-      if(fn&&/^(IfStatement|For.*Statement|WhileStatement|DoWhileStatement|SwitchCase|ConditionalExpression|CatchClause|LogicalExpression)$/.test(node.type))fn.branches++
-      for(const v of Object.values(node)){
-        if(Array.isArray(v)){for(const child of v)walk(child,fn)}
-        else if(v?.type)walk(v,fn)
-      }
-      if(isFn&&fn.branches>8){m.complexityExcess+=fn.branches-8;hints.push(fn.branches+' branches at '+fn.where)}
-    }
-    walk(ast.program)
+    for(const [n,where] of a.complex){m.complexityExcess+=n-8;hints.push(n+' branches at '+where)}
   }
   // Strongly connected components of local imports.
   const seen=new Map(),low=new Map(),stack=[],active=new Set()
   function visit(f){
     seen.set(f,seen.size);low.set(f,seen.get(f));stack.push(f);active.add(f)
     for(const to of edges.get(f)||[]){
+      if(!edges.has(to))continue
       if(!seen.has(to)){visit(to);low.set(f,Math.min(low.get(f),low.get(to)))}
       else if(active.has(to))low.set(f,Math.min(low.get(f),seen.get(to)))
     }
@@ -88,7 +104,9 @@ export function architecture(folder,files){
   return {metrics:m,hints:hints.slice(0,20)}
 }
 
-export async function audit(browser,h,image){
+// A long-lived server accumulates records between checks. `distinct` counts kinds
+// of problem controls, so an extra row in a list is not a regression.
+export async function audit(browser,h,image,{route,distinct=false}={}){
   const c=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block',acceptDownloads:false})
   try{
     await c.route('**/*',r=>new URL(r.request().url()).origin===h.origin?r.continue():r.abort())
@@ -101,10 +119,11 @@ export async function audit(browser,h,image){
       observer.observe(document,{subtree:true,attributes:true,childList:true,characterData:true})
       addEventListener('load',()=>{observer.disconnect();window.__qaCount=count},{once:true})
     })
-    const response=await page.goto(h.url,{timeout:16000})
+    const response=await page.goto(route?h.origin+route:h.url,{timeout:120000})
     if(!response?.ok())throw Error('Mobile preview failed')
-    await page.waitForTimeout(300)
-    const out=await page.evaluate(()=>{
+    await page.waitForTimeout(distinct?1500:300)
+    const out=await page.evaluate(distinct=>{
+      const kinds=list=>distinct?new Set(list.map(e=>e.tagName+'|'+e.className+'|'+(e.getAttribute('role')||''))).size:list.length
       const controls=[...document.querySelectorAll('button,a[href],input,select,textarea,[role=button]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility==='visible')
       const scripts=[...document.scripts].filter(s=>s.src&&!s.async&&!s.defer&&(!s.type||/javascript$/.test(s.type))&&s.closest('head'))
       const assets=performance.getEntriesByType('resource').filter(r=>r.initiatorType==='script')
@@ -117,13 +136,17 @@ export async function audit(browser,h,image){
         overflow.push({element:e.outerHTML.split('>')[0].slice(0,120),viewport:innerWidth,left:box.left,right:box.right,width:box.width,marginLeft:css.marginLeft,marginRight:css.marginRight,boxSizing:css.boxSizing})
         if(overflow.length>=6)break
       }
-      return {metrics:{smallTargets:small.length,overflowPixels:Math.max(0,document.documentElement.scrollWidth-innerWidth),
+      return {metrics:{smallTargets:kinds(small),overflowPixels:Math.max(0,document.documentElement.scrollWidth-innerWidth),
         blockingScripts:scripts.length,scriptBytes:assets.reduce((n,r)=>n+r.encodedBodySize,0),replacementWrites:window.__qaCount||0},
         hints:[...scripts,...small].map(e=>e.outerHTML.slice(0,160)).slice(0,10),overflow,controls:controls.length,
         timing:{domReadyMs:performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd}}
-    })
+    },distinct)
     let unnamed=0
-    for(const role of ['button','textbox','spinbutton','combobox','link','checkbox','radio','slider','searchbox'])unnamed+=await page.getByRole(role,{name:'',exact:true}).count()
+    for(const role of ['button','textbox','spinbutton','combobox','link','checkbox','radio','slider','searchbox']){
+      const found=page.getByRole(role,{name:/^$/})
+      if(!distinct)unnamed+=await found.count()
+      else unnamed+=new Set(await found.evaluateAll(list=>list.map(e=>e.tagName+'|'+e.className))).size
+    }
     out.metrics.unnamedControls=unnamed
     out.metrics.mobileErrors=errors
     await page.screenshot({path:image,animations:'disabled',timeout:6000})
