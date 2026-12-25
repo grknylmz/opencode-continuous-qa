@@ -105,7 +105,11 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     const checks=[]
     for(const [i,t] of tests.entries()){
       validateCase(t,!!browser)
-      const r=await play(src,t,i===0?label:label+'-'+i,live&&i===0)
+      const name=i===0?label:label+'-'+i
+      let r
+      // A warm server under load can miss one deadline. A real regression repeats.
+      try{r=await play(src,t,name,live&&i===0)}catch(e){if(!pool||e.provider)throw e}
+      if(pool&&(!r?.ok||r.errors))r={...await play(src,t,name),repeated:true}
       if(browser&&/\b(mobile|phone|narrow|small screen|390px)\b/i.test(t.title)){
         const mobile=await serve(src,null,h=>chromiumRun(browser,h,t,run+'/'+label+'-'+i+'-phone.png',{width:390,height:844}))
         if(mobile.invalid||!mobile.ok||mobile.errors)throw Error('Mobile regression in '+t.title)

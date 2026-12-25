@@ -12,7 +12,8 @@ import {detectTests,snapshot,restricted,discover,dependencies} from './workspace
 export async function replayPatch(dir,folder){
   const root=home(dir), p=read(root+'/profile.json')
   const recent=read(root+'/status.json')
-  const fallback=recent.phase!=='Verified'?read(root+'/team.json').run:null
+  const saved=read(root+'/team.json')
+  const fallback=recent.phase!=='Verified'?saved.run||saved.lastRun:null
   if(!folder&&!fallback&&recent.phase!=='Verified')throw Error('No verified change yet. Supply a verified run directory to replay an older patch.')
   const source=path.resolve(folder||fallback||recent.run)
   const tests=read(source+'/test.json'), report=read(source+'/report.json')

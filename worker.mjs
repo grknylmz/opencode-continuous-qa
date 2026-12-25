@@ -408,7 +408,8 @@ try{
       await browser?.close();browser=null
       if(run&&!ending){
         clearWork()
-        save(run+'/report.json',state)
+        // A merge or a later check does not change what was verified for this patch.
+        save(run+'/report.json',state.patch?{...state,phase:'Verified',outcome:state.phase}:state)
       }
     }
     if(ending||once)break

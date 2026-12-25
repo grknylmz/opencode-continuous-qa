@@ -130,6 +130,20 @@ test('measured improvement tasks stay separate from UI assertions and disappear 
   assert.equal(fourth.lane,'architect')
   assert.deepEqual(fourth.queue.map(x=>x.lane),['performance'])
 })
+test('a technical task without progress gets one retry and is never queued twice',async t=>{
+  const root=tmp(t),team={round:1,history:[],queue:[]},plan={lane:'ux',journey:'Improve smallTargets',queue:[{lane:'ux',journey:'Improve smallTargets',files:[]}]}
+  advance(root,team,plan,'','passed')
+  assert.equal(team.queue.length,1)
+  advance(root,team,{...plan,queue:[]},'','passed')
+  assert.equal(team.queue.length,0)
+  team.queue=[{lane:'ux',journey:'Improve smallTargets',files:[]}]
+  const next=await planWork(root,team,{assessment:{metrics:{smallTargets:2}},sources:{paths:[]}},async()=>({journey:'other'}))
+  assert.equal(next.journey,'other');assert.equal(next.queue.length,0)
+  const failed={journey:'x',files:[],queue:[]}
+  advance(root,team,failed,'','failed','first');assert.equal(team.queue.length,1)
+  advance(root,team,failed,'','blocked','second');assert.equal(team.queue.length,0)
+  assert.deepEqual(team.unresolved,[{journey:'x',reason:'second'}])
+})
 test('a superfluous style change is pruned and the smaller candidate proves its gain',async t=>{
   const root=tmp(t),parent=root+'/parent',trial=root+'/trial'
   for(const d of [parent,trial])fs.mkdirSync(d)

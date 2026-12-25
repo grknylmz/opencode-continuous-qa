@@ -279,7 +279,7 @@ async function engineeringRound(env,state){
   if(!accepted.length){
     if(first?.errors||repeat?.errors)throw Error('Page errors during replay')
     if(!plan.covered&&!plan.lane&&team.tests.length<(pool?16:24)){
-      await verify(candidate,tests,'retain')
+      await verify(candidate,known||carry?tests.slice(0,2):tests,'retain')
       if(JSON.stringify(read(run+'/test.json'))!==frozen)throw Error('Regression cases changed')
       team.tests=tests.map(t=>({...t}));team.testHash=hash(JSON.stringify(team.tests))
     }

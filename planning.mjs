@@ -35,7 +35,7 @@ export async function planWork(root,team,evidence,ask){
   const pending=team.focus===focus&&old.key!==key?[...(team.queue||[])]:[]
   // Resume unresolved measurements directly. A prior audit may have solved
   // more than one problem, so reconcile pending lanes against the new baseline.
-  const remaining=technicalTasks(metrics).filter(a=>!evidence.lanes||evidence.lanes.includes(a.lane))
+  const remaining=technicalTasks(metrics).filter(a=>(!evidence.lanes||evidence.lanes.includes(a.lane))&&(team.attempts?.['lane:'+a.lane]||0)<2)
   const next=pending.find(x=>!x.lane||remaining.some(a=>a.lane===x.lane))
   if(next)pending.splice(pending.indexOf(next),1)
   const item=next||await ask('coordinator',instruction+(team.quiet>0&&team.history.at(-1)?.outcome==='covered'?deeper:''),evidence)
@@ -64,16 +64,14 @@ export async function planWork(root,team,evidence,ask){
 export function advance(root,team,plan,focus,outcome,reason){
   team.focus=focus||''
   team.queue=plan.queue
-  if(plan.lane&&outcome==='passed'){
-    team.queue.push({journey:plan.journey,files:[],lane:plan.lane})
-  }
   const attempts=team.attempts={...team.attempts},key=plan.lane?'lane:'+plan.lane:plan.journey
   const task={journey:plan.journey,files:plan.lane?[]:plan.files,lane:plan.lane,route:plan.route}
   if(outcome==='verified')delete attempts[key]
   else if(failures.includes(outcome)||plan.lane&&outcome==='passed'){
     // One later retry with fresh context. After that, report it and move on.
     attempts[key]=(attempts[key]||0)+1
-    if(attempts[key]<2)team.queue.push(task)
+    const queued=team.queue.some(x=>plan.lane?x.lane===plan.lane:x.journey===plan.journey)
+    if(attempts[key]<2){if(!queued)team.queue.push(task)}
     else if(failures.includes(outcome))team.unresolved=[...(team.unresolved||[]),{journey:plan.journey.slice(0,300),reason:String(reason||outcome).slice(0,300)}].slice(-40)
   }
   return ()=>save(root+'/plan.json',{queue:team.queue})
