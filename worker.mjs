@@ -98,7 +98,7 @@ async function ask(role,task,input,image){
 }
 async function requestModel(role,task,input,image){
   const focus=profile.focus||undefined
-  const prompt=JSON.stringify({userFocus:focus,...input},null,1)
+  const prompt=JSON.stringify({userFocus:focus,testEnvironment:profile.notes,...input},null,1)
   if(ending||control().epoch!==epoch)throw Error('Cancelled')
   if(Buffer.byteLength(prompt)>700000)throw Error('Context too large. Narrow the focus or set scope in profile.json.')
   // Counted for information only. There is no limit.

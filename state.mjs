@@ -98,6 +98,7 @@ export function control(dir,input){
     // Earlier versions stored a daily cap, a wait between rounds and a short round limit.
     const {dailyCalls,intervalSeconds,visionModel,...kept}=p
     if(dailyCalls!==undefined&&kept.runSeconds===600)delete kept.runSeconds
+    if(!resumed&&focus!==p.focus)fs.rmSync(root+'/plan.json',{force:true})
     save(profile,{runSeconds:7200,keepRuns:12,...kept,model:selected,focus,directory:dir})
   }
   if(action!=='pulse'&&['once','sprint'].includes(old.mode)&&now-old.beat<10000)throw Error('QA is starting')
