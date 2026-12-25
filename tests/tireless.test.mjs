@@ -65,12 +65,12 @@ test('a signed-in test follows links, reloads and unique records, in Chromium an
 })
 test('files with credentials can run in the sandbox but never reach an agent',t=>{
   const d=temp(t)
-  fs.writeFileSync(d+'/app.js','export const chat=1');fs.writeFileSync(d+'/fixture.js','const password="local-fixture-only"');fs.writeFileSync(d+'/.env.local','A=1')
+  fs.writeFileSync(d+'/app.js','export const chat=1');fs.mkdirSync(d+'/[...path]');fs.writeFileSync(d+'/[...path]/route.js','export const chat=2');fs.writeFileSync(d+'/fixture.js','const password="local-fixture-only"');fs.writeFileSync(d+'/.env.local','A=1')
   const files=snapshot(d,d+'/../'+d.split('/').at(-1)+'-copy',[],true)
   t.after(()=>fs.rmSync(d+'-copy',{recursive:true,force:true}))
-  assert.deepEqual(Object.keys(files),['app.js','fixture.js'])
+  assert.deepEqual(Object.keys(files),['[...path]/route.js','app.js','fixture.js'],'catch-all routes are kept')
   const seen=context(d,files,'chat',{files:['fixture.js']})
-  assert.deepEqual(Object.keys(seen.excerpt),['app.js']);assert.ok(!seen.paths.includes('fixture.js'))
+  assert.deepEqual(Object.keys(seen.excerpt).sort(),['[...path]/route.js','app.js']);assert.ok(!seen.paths.includes('fixture.js'))
 })
 test('the saved bank keeps fix tests longest',()=>{
   const bank=[{n:0},{n:1},{n:2,fix:true},{n:3},{n:4,fix:true}]

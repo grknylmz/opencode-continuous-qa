@@ -23,7 +23,7 @@ export function snapshot(dir,to,exclude=[],complete=false){
   const files={},git=spawnSync('/usr/bin/git',['-C',dir,'ls-files','-z','--cached','--others','--exclude-standard'],{maxBuffer:16777216})
   let bytes=0
   function visit(rel){
-    if((complete?never:reject).test(rel)||exclude.some(x=>rel===x||rel.startsWith(x+'/'))||rel.includes('..')||/[\x00-\x1f]/.test(rel))return
+    if((complete?never:reject).test(rel)||exclude.some(x=>rel===x||rel.startsWith(x+'/'))||rel.split('/').includes('..')||/[\x00-\x1f]/.test(rel))return
     const f=path.join(dir,rel), s=fs.lstatSync(f,{throwIfNoEntry:false})
     if(!s||s.isSymbolicLink()||fs.realpathSync(f)!==f)return
     if(s.isDirectory()){if(git.status!==0)for(const item of fs.readdirSync(f))visit(rel+'/'+item);return}
