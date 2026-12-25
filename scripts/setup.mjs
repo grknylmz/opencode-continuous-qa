@@ -1,0 +1,94 @@
+// Installs only the managed runtime. Project state lives outside this tree.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {execFileSync} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+
+process.umask(0o077)
+const home=os.homedir(), base=path.join(home,'.local/share/continuous-qa')
+const plugin=base+'/plugin', agents=base+'/actors/.opencode/agents'
+const link=home+'/.local/bin/oc-qa', command=plugin+'/qa.mjs'
+const config=home+'/.config/opencode/opencode.json'
+const uninstall=process.argv[2]==='--uninstall'
+const stat=file=>fs.lstatSync(file,{throwIfNoEntry:false})
+const check=(condition,message)=>{if(!condition)throw Error(message)}
+const mkdir=dir=>fs.mkdirSync(dir,{recursive:true})
+const read=file=>fs.readFileSync(file,'utf8')
+function parse(text){
+  try{return JSON.parse(text)}
+  catch{throw Error('Expected valid JSON in '+config+'. The installer cannot edit JSON with comments.')}
+}
+function replace(file,text){
+  const tmp=file+'.'+randomUUID()
+  fs.writeFileSync(tmp,text,{flag:'wx',mode:0o600})
+  fs.renameSync(tmp,file)
+}
+function run(){
+  check(!stat(config)?.isSymbolicLink(),'Refusing to replace a symlinked opencode.json.')
+  if(!uninstall)check(!stat(config.replace(/json$/,'jsonc')),'Found opencode.jsonc. This installer supports opencode.json only and will not shadow JSONC settings.')
+  const original=stat(config)?read(config):null
+  const obj=parse(original??'{}')
+  check(obj&&typeof obj==='object'&&!Array.isArray(obj)&&(!('plugins' in obj)||Array.isArray(obj.plugins)),'Expected a JSON object with an optional plugins array.')
+  const current=obj.plugins??[]
+  const registered=current.includes(plugin)
+  const ours=stat(link)?.isSymbolicLink()&&fs.readlinkSync(link)===command
+  if(!uninstall){
+    check(!stat(link)||ours,'An unrelated command already exists at '+link)
+    check(!stat(plugin)||stat(plugin).isDirectory()&&stat(plugin+'/package.json')&&JSON.parse(read(plugin+'/package.json')).name==='opencode-continuous-qa','Unrecognized installation at '+plugin)
+  }
+  mkdir(base)
+  const active=stat(base+'/projects')&&fs.readdirSync(base+'/projects').some(id=>{
+    const f=base+'/projects/'+id+'/lock.json'
+    if(!stat(f))return false
+    const {pid}=JSON.parse(read(f))
+    if(!Number.isInteger(pid)||pid<2)return false
+    try{process.kill(pid,0);return true}catch{return false}
+  })
+  check(!active,'Stop running Continuous QA workers before changing the installation.')
+  function register(){
+    if(uninstall!==registered)return
+    mkdir(path.dirname(config))
+    check((stat(config)?read(config):null)===original,'OpenCode settings changed. Run the installer again.')
+    const backup=base+'/opencode.before-qa.json'
+    if(original!==null&&!stat(backup))fs.writeFileSync(backup,original,{flag:'wx',mode:0o600})
+    obj.plugins=uninstall?current.filter(x=>x!==plugin):[...current,plugin]
+    replace(config,JSON.stringify(obj,null,2)+'\n')
+  }
+  if(uninstall){
+    register()
+    if(ours)fs.unlinkSync(link)
+    console.log('Unregistered Continuous QA. Local files, settings and patches remain in '+base)
+    return
+  }
+  const stage=fs.mkdtempSync(base+'/install-'), next=stage+'/plugin'
+  try{
+    mkdir(next)
+    const runtime=['dashboard','engineering','lab','metrics','planning','proof','qa','recovery','replay','state','web','worker']
+    for(const f of [...runtime.map(f=>f+'.mjs'),'gui','README.md','LICENSE','server.ts','dashboard.html','package.json','package-lock.json']){
+      fs.cpSync(f,next+'/'+f,{recursive:true})
+    }
+    const run=(cmd,args)=>execFileSync(cmd,args,{cwd:next,stdio:'inherit'})
+    run('npm',['ci','--ignore-scripts','--no-fund','--no-audit'])
+    run(next+'/node_modules/.bin/playwright',['install','chromium','--only-shell'])
+    replace(next+'/runtime.json',JSON.stringify({cli:path.resolve(process.argv[2]),node:process.execPath}))
+    fs.chmodSync(next+'/qa.mjs',0o700)
+    mkdir(path.dirname(link))
+    mkdir(agents)
+    for(const name of fs.readdirSync('agents').filter(n=>/^qa-[a-z]+\.md$/.test(n)))replace(agents+'/'+name,read('agents/'+name))
+    if(stat(plugin))fs.renameSync(plugin,stage+'/old')
+    try{
+      fs.renameSync(next,plugin)
+      if(!ours)fs.symlinkSync(command,link)
+      register()
+    }catch(error){
+      if(!ours&&stat(link)?.isSymbolicLink()&&fs.readlinkSync(link)===command)fs.unlinkSync(link)
+      if(stat(plugin))fs.renameSync(plugin,next)
+      if(stat(stage+'/old'))fs.renameSync(stage+'/old',plugin)
+      throw error
+    }
+    console.log('Installed Continuous QA for this user. Run /qa-live in an OpenCode Desktop project.')
+    if(!process.env.PATH.split(':').includes(path.dirname(link)))console.log('For the CLI, add ~/.local/bin to PATH.')
+  }finally{if(!stat(stage+'/old')||stat(plugin))fs.rmSync(stage,{recursive:true,force:true})}
+}
+try{run()}catch(error){console.error(error.message);process.exitCode=1}

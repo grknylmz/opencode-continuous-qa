@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenCode · Engineering team</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#163332;background:#eff3f2;font:14px/1.5 system-ui}header{background:#102e2e;color:white;padding:16px 22px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}strong{font-size:17px}small{font-size:12px;letter-spacing:.07em;color:#567473}header small{color:#badfd2;flex:1}
+main{display:grid;grid-template-columns:minmax(255px,31%) 1fr;gap:14px;padding:14px}article,section{background:white;border:1px solid #d5e0dc;border-radius:13px;overflow:hidden}article{padding:18px}h2{font-size:21px;margin:6px 0 10px}p{overflow-wrap:anywhere;margin:6px 0 14px}button{background:#ecf3f1;color:#14473f;padding:9px 14px;border:0;border-radius:8px;font-weight:600;cursor:pointer}button:first-of-type{background:#b4f2c5}button:disabled{opacity:.5;cursor:default}
+#metrics,#results,#actions{font:13px/1.6 system-ui}#metrics{font-variant-numeric:tabular-nums}#detail,#cause{max-height:150px;overflow:auto}#patch{background:#f3f6f5;padding:14px;max-height:500px;overflow:auto}#review{padding:18px}#review img{max-height:440px;object-fit:contain;background:#f4f6f4;border-radius:8px}#review p{white-space:pre-line}#bank{overflow-wrap:anywhere}
+section>div{padding:12px 18px;border-bottom:1px solid #e0e6e4}iframe{display:block;width:100%;height:64vh;border:0}hr{border:0;border-bottom:1px solid #e0e6e4;margin:16px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}input{width:100%;margin:4px 0 9px;padding:8px;box-sizing:border-box;font:inherit;border:1px solid #becac8;border-radius:6px}details{padding:10px 0}summary{cursor:pointer;font-weight:600}img{width:49%;vertical-align:top}
+@media(max-width:740px){main{grid-template-columns:1fr}iframe{height:570px}header{gap:7px}article{order:2}}
+</style>
+<header><strong>Engineering team</strong><small id="project"></small>
+<button data-action="team">Start team</button><button data-action="start">Start QA</button><button data-action="pause">Pause</button><button data-action="resume">Resume</button><button data-action="stop">Stop</button></header>
+<main><article><small id="mode">PROJECT</small><h2 id="phase">Ready</h2><p id="detail"></p>
+<small>MODEL</small><p id="model"></p>
+<details id="prefs"><summary>Run settings</summary>
+<label>OpenCode model<input id="choice" placeholder="provider/model"></label>
+<label>Priority or requirement<input id="focus" maxlength="400" placeholder="e.g. draft recovery"></label>
+<label>Daily model calls<input id="limit" type="number" min="1" max="500" value="40"></label>
+<label>Minutes between cases<input id="interval" type="number" min="1" max="1440" value="5"></label>
+<p>Changes apply when you start a run. Edit the local profile for custom launch and test commands.</p></details>
+<div id="team" hidden><small>ENGINEERING ROUND</small><p id="count"></p><pre id="actions"></pre><small>WORK PLAN</small><pre id="plan"></pre><pre id="recovery"></pre><small>MEASUREMENTS</small><pre id="metrics"></pre><hr></div>
+<p id="scheduled"></p><small>CHECKS</small><pre id="results"></pre>
+<p id="suite"></p><hr><small>NEXT CASE</small><p id="next"></p><details><summary>Visual review</summary><p id="visual"></p></details>
+<details><summary>Evidence folder</summary><p id="path"></p><p id="bank"></p></details>
+</article><section><div id="status">Live browser</div><iframe title="Local QA test" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" srcdoc="<body style='margin:12%;color:#184437;font:18px system-ui'>Select Start team for continuous engineering.<p>Start QA runs focused checks only.</p><p style='font-size:14px'>Use synthetic data. Code excerpts and screenshots will go to the selected model. Keep this browser tab open while testing.</p></body>"></iframe>
+<div id="review" hidden><strong id="reviewTitle">Verified change</strong><p id="cause"></p><img alt="Before" id="before"> <img alt="After" id="after"><details id="mobile" hidden><summary>Mobile layout · before and after</summary><img alt="Mobile before" id="mobileBefore"> <img alt="Mobile after" id="mobileAfter"></details><pre id="patch"></pre></div>
+</section></main>
+<script>
+const $=id=>document.getElementById(id),frame=document.querySelector('iframe')
+const write=(k,v)=>$(k).textContent=v||''
+const key=location.hash.slice(1)
+let initialized=false,current='',last='',busy=false
+async function update(action='pulse'){
+ if(busy&&action==='pulse')return
+ busy=true
+ try{
+  const res=await fetch('/',{signal:AbortSignal.timeout(10000),method:'POST',headers:{'X-QA':key},body:JSON.stringify({action,settings:['start','team'].includes(action)?{model:$('choice').value.trim(),focus:$('focus').value,dailyCalls:Number($('limit').value),intervalSeconds:60*Number($('interval').value)}:null,visible:document.visibilityState==='visible'&&document.hasFocus(),id:current})})
+  if(!res.ok)throw Error('Dashboard expired. Reopen with /qa-live.')
+  const s=await res.json()
+  if(s.error)throw Error(s.error)
+  if(!initialized){
+    $('choice').value=s.model||'';$('focus').value=s.focus||'';$('limit').value=s.dailyCalls||40;$('interval').value=Math.ceil((s.intervalSeconds||300)/60)
+    if(!s.model)$('prefs').open=true
+    initialized=true
+  }
+  write('model',s.model||'Select a model in Run settings');write('project',s.project);write('mode',s.mode.toUpperCase())
+  const inactive=['stopped','paused'].includes(s.mode)
+  write('scheduled',!inactive&&s.nextRun?'Next check by '+new Date(s.nextRun).toLocaleString():'')
+  write('phase',inactive?s.mode==='paused'?'Paused':'Stopped':s.phase||'Ready');write('detail',inactive?'Your latest verified patch stays available for review.':s.detail||'Team mode tests behavior, design, usability and performance. It builds a cumulative patch in isolation.')
+  $('team').hidden=!s.engineering
+  write('count','#'+(s.round||'…')+' · '+(s.testCount||s.bank||0)+' tests · '+s.calls+'/'+s.dailyCalls+' calls today')
+  write('bank',s.teamRun?'Latest verified team patch · '+s.teamRun+'/verified.patch':'')
+  write('plan',[s.planning?.journey,...(s.queue||[]).map(x=>x.journey)].filter(Boolean).map((x,i)=>(i+1)+'. '+x).join('\n')||s.next||'Planning')
+  write('recovery',(s.recoveries||[]).slice(-2).map(x=>new Date(x.utc).toLocaleTimeString()+' · '+x.kind.replaceAll('-',' ')).join('\n'))
+  write('actions',(s.actions||[]).map(a=>a.role.toUpperCase()+' · '+a.status+(a.status==='rejected'?' · '+a.reason:'')).join('\n'))
+  const labels={duplicateBodies:'Duplicate functions',complexityExcess:'Excess branches',cyclicModules:'Modules in cycles',parseFailures:'Parse failures',smallTargets:'Small controls',overflowPixels:'Mobile overflow (px)',blockingScripts:'Blocking scripts',scriptBytes:'Script bytes',replacementWrites:'DOM replacements',unnamedControls:'Unnamed controls',mobileErrors:'Mobile errors',benchmark:'Benchmark cost'}
+  write('metrics',Object.entries(s.before||{}).filter(([k,v])=>v||s.after?.[k]).map(([k,v])=>(labels[k]||k)+'     '+v+(s.after?' → '+s.after[k]:'')).join('\n')||'No measured issues')
+  write('results',(s.results||[]).map(r=>(r.ok?'PASS   ':'FAIL   ')+r.label+(r.at!=null?' · step '+(r.at+1):'')).join('\n')||'No tests yet')
+  write('suite',s.suite?'Project suite · '+s.suite.status:'')
+  write('next',s.next||'Discover the project');write('visual',[s.visual?.observed,...(Array.isArray(s.visual?.issues)?s.visual.issues:[])].filter(Boolean).join(' · '));write('path',s.run||s.root)
+  write('status',s.other?'Another window owns this run':s.request?.ready?'Keep the test visible for verification':'Live browser · Screenshots from independent Chromium replay')
+  if(s.request&&s.request.id!==current){current=s.request.id;frame.removeAttribute('srcdoc');frame.src=s.request.url}
+  const folder=s.patch?s.run:s.teamRun
+  frame.hidden=!!folder&&!s.request&&!current
+  $('review').hidden=!folder
+  if(!folder)last=''
+  if(folder===last&&folder&&!s.patch)write('reviewTitle','Last verified team patch')
+  if(folder&&folder!==last){
+    last=folder
+    write('reviewTitle',s.patch?'Verified change':'Last verified team patch')
+    write('cause',s.patch?s.cause:'From an earlier round. Replay against the current source before use.')
+    $('mobile').hidden=true
+    for(const id of ['patch','before','after','mobileBefore','mobileAfter']){
+      const el=$(id)
+      if(id==='patch')write('patch','')
+      else{if(el.src)URL.revokeObjectURL(el.src);el.removeAttribute('src');el.hidden=true}
+      const r=await fetch('/'+id,{signal:AbortSignal.timeout(10000),headers:{'X-QA':key}})
+      if(!r.ok||folder!==last)continue
+      if(id==='patch')write('patch',await r.text())
+      else{el.src=URL.createObjectURL(await r.blob());el.hidden=false;if(id==='mobileAfter')$('mobile').hidden=false}
+    }
+  }
+  for(const b of document.querySelectorAll('button')){
+    const act=b.dataset.action
+    b.disabled=['start','team'].includes(act)?s.live||['desktop','team'].includes(s.mode):act==='resume'?s.mode!=='paused':act==='pause'?!['desktop','team'].includes(s.mode):!['paused','desktop','team'].includes(s.mode)
+  }
+ }catch(e){write('status',String(e))}finally{busy=false}
+}
+for(const button of document.querySelectorAll('button'))button.onclick=()=>update(button.dataset.action)
+let connected=false
+async function connect(){
+ try{
+  const res=await fetch('/live',{headers:{'X-QA':key}})
+  if(!res.ok)throw Error('Disconnected')
+  const reader=res.body.getReader()
+  while(!(await reader.read()).done){connected=true;void update()}
+ }catch{}finally{connected=false;setTimeout(connect,2500)}
+}
+for(const event of ['focus','pageshow','visibilitychange','online'])addEventListener(event,()=>update())
+update();connect();setInterval(()=>{if(!connected)update()},2000)
+</script></html>

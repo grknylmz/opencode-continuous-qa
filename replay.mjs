@@ -1,0 +1,118 @@
+import fs from 'node:fs'
+import {laboratory,signature,restore,caseKey} from './lab.mjs'
+import {guard} from './metrics.mjs'
+import path from 'node:path'
+import {execFileSync} from 'node:child_process'
+import {chromium} from 'playwright'
+import {hash,home,read} from './state.mjs'
+import {host,validate,chromiumRun} from './web.mjs'
+import {detectTests,snapshot,restricted,discover,dependencies} from './workspace.mjs'
+
+export async function replayPatch(dir,folder){
+  const root=home(dir), p=read(root+'/profile.json')
+  const recent=read(root+'/status.json')
+  const fallback=recent.phase!=='Verified'?read(root+'/team.json').run:null
+  if(!folder&&!fallback&&recent.phase!=='Verified')throw Error('No verified change yet. Supply a verified run directory to replay an older patch.')
+  const source=path.resolve(folder||fallback||recent.run)
+  const tests=read(source+'/test.json'), report=read(source+'/report.json')
+  const diff=fs.readFileSync(source+'/verified.patch')
+  if(report.phase!=='Verified'||report.testHash&&report.testHash!==hash(JSON.stringify(tests))||report.patchHash&&report.patchHash!==hash(diff))throw Error('Missing verification or modified test/patch')
+  fs.mkdirSync(root,{recursive:true,mode:0o700})
+  const work=fs.mkdtempSync(root+'/check-'), base=work+'/base', target=work+'/target'
+  const child=(cwd,argv)=>{
+    const c=restricted(cwd,argv)
+    c.stop=()=>{try{process.kill(-c.pid,'SIGKILL')}catch{}}
+    c.stderr.resume()
+    return c
+  }
+  async function run(cwd,argv){
+    const c=child(cwd,argv)
+    let out=''
+    c.stdout.on('data',x=>{if(out.length<10000)out+=x})
+    const t=setTimeout(c.stop,60000)
+    try{
+      const exit=await new Promise((ok,no)=>{c.on('error',no);c.on('close',ok)})
+      if(exit===null)throw Error('Command crashed or timed out')
+      return {out,exit}
+    }finally{clearTimeout(t)}
+  }
+  let browser
+  try{
+    const files=snapshot(dir,base,p.exclude)
+    if(JSON.stringify(files)!==JSON.stringify(read(source+'/baseline.json')))throw Error('Stale patch. Project contents have changed.')
+    if(report.engineering)detectTests(base,files,p)
+    discover(dir,base,p)
+    const web=!p.command&&(!!p.serve||!!files['index.html']||!!p.route)
+    if(web)browser=await chromium.launch()
+    fs.cpSync(base,target,{recursive:true})
+    if(report.engineering){
+      if(!report.patchHash||!report.testHash||!Array.isArray(tests)||(report.suiteOnly?!p.test||web||p.command:tests.length<2)||report.config!==signature(p))throw Error('Missing evidence or changed run profile')
+      restore(source,target,report.patchHash)
+      const onCopy=async(src,label,fn)=>{
+        const cwd=work+'/'+label
+        fs.cpSync(src,cwd,{recursive:true})
+        try{dependencies(dir,cwd,p);return await fn(cwd)}finally{fs.rmSync(cwd,{recursive:true,force:true})}
+      }
+      const processFor=(folder,args)=>{const c=child(folder,args);c.stdout.resume();return c}
+      const execute=async(cwd,argv)=>{const {out,exit}=await run(cwd,argv);return {stdout:out,code:exit}}
+      const lab=laboratory({run:work,root,profile:p,files,browser,onCopy,processFor,execute})
+      let parent=base
+      if(report.proofHash){
+        const proof=read(source+'/proof.json')
+        if(!Array.isArray(proof)||!proof.length||hash(JSON.stringify(proof))!==report.proofHash)throw Error('Missing or changed proof')
+        if(report.parentHash){
+          parent=work+'/parent'
+          fs.cpSync(base,parent,{recursive:true})
+          restore(source,parent,report.parentHash,'parent.patch')
+        }
+      }
+      const before=await lab.measure(base,'base')
+      const previous=parent===base?before:await lab.measure(parent,'parent')
+      const after=await lab.measure(target,'patched')
+      guard(before.metrics,after.metrics)
+      guard(report.after,after.metrics)
+      const gains=[]
+      for(const action of report.actions.filter(a=>a.status==='passed')){
+        if(action.role==='fixer'){
+          if(report.proofHash||!report.carried){
+            const ok=report.suiteFailed?await onCopy(parent,'suite',async cwd=>(await run(cwd,p.test)).exit===0):(await lab.play(parent,tests[0],'before')).ok
+            if(ok)throw Error('Reported failure did not reproduce')
+          }
+        }else gains.push(...guard(previous.metrics,after.metrics,action.role))
+      }
+      const team=read(root+'/team.json')
+      if(!folder&&team.run===source){
+        if(!Array.isArray(team.tests)||team.testHash!==hash(JSON.stringify(team.tests)))throw Error('Regression bank changed')
+        for(const t of team.tests)if(!tests.some(x=>caseKey(t)===caseKey(x)))tests.push(t)
+      }
+      await lab.verify(target,tests,'check')
+      await lab.verify(target,tests,'repeat')
+      if(p.test)for(let i=0;i<2;i++)if(await onCopy(target,'suite',async cwd=>(await run(cwd,p.test)).exit!==0))throw Error('Project tests failed')
+      console.log(JSON.stringify({verified:true,generatedCases:tests.length,repetitions:2,suite:p.test?'passed':'not configured',gains,before:before.metrics,after:after.metrics},null,2))
+      return
+    }
+    execFileSync('/usr/bin/git',['apply','--',source+'/verified.patch'],{cwd:target,env:{PATH:'/usr/bin:/bin',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}})
+    async function check(src,test,label){
+      const cwd=work+'/'+label
+      fs.cpSync(src,cwd,{recursive:true})
+      dependencies(dir,cwd,p)
+      if(!web){
+        const {out,exit}=await run(cwd,[...p.command,test.input])
+        return exit===test.exit&&out.trim()===test.expected
+      }
+      const h=await host(cwd,p,null,(folder,args)=>{const c=child(folder,args);c.stdout.resume();return c})
+      try{
+        const r=await chromiumRun(browser,h,validate(test),work+'/'+label+'.png')
+        if(r.invalid)throw Error(r.invalid)
+        return r.ok
+      }finally{h.close()}
+    }
+    const before=await check(base,tests.primary,'before')
+    const after=await check(target,tests.primary,'after')
+    const adjacent=await check(target,tests.adjacent,'adjacent')
+    if(before||!after||!adjacent)throw Error('Patch does not reproduce and fix the failure')
+    if(p.test)dependencies(dir,target,p)
+    if(p.test&&(await run(target,p.test)).exit!==0)throw Error('Project tests failed')
+    console.log('Verified in a fresh copy. Baseline failed, patched case and adjacent case passed.')
+  }finally{await browser?.close();fs.rmSync(work,{recursive:true,force:true})}
+}

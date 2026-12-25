@@ -1,0 +1,1 @@
+{"extends":"../node_modules/@opencode/plugin/gui-experimental/tsconfig.json","compilerOptions":{"skipLibCheck":true}}

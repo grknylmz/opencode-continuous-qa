@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import {setTimeout as wait} from 'node:timers/promises'
+import {home,read,save,control} from '../state.mjs'
+import {planWork,advance} from '../planning.mjs'
+import {prove} from '../proof.mjs'
+import {dashboard} from '../dashboard.mjs'
+
+const tmp=t=>{
+  const dir=fs.realpathSync(fs.mkdtempSync(os.tmpdir()+'/ocqa-recovery-'))
+  t.after(()=>{fs.rmSync(home(dir),{force:true,recursive:true});fs.rmSync(dir,{recursive:true,force:true})})
+  return dir
+}
+test('one multi-region replacement cannot bundle unrelated fixes',async t=>{
+  const root=tmp(t),parent=root+'/parent',trial=root+'/trial'
+  for(const d of [parent,trial])fs.mkdirSync(d)
+  const data=(a,b)=>'function a(){return '+a+'}\n// other control\nfunction b(){return '+b+'}\n'
+  fs.writeFileSync(parent+'/app.js',data(1,1))
+  fs.writeFileSync(trial+'/app.js',data(2,2))
+  const opts={parent,trial,role:'fixer',edits:[{file:'app.js'}],tests:[{}],run:root,first:{ok:false},
+    play:async dir=>({ok:fs.readFileSync(dir+'/app.js','utf8').startsWith('function a(){return 2}')})}
+  await assert.rejects(prove(opts),/unrelated change/)
+  fs.writeFileSync(trial+'/app.js',data(2,1))
+  const {proof}=await prove(opts)
+  assert.equal(proof.length,1)
+  assert.equal(proof[0].failure.ok,false)
+  assert.ok(!fs.existsSync(root+'/scratch-omit'))
+})
+test('unmeasured side edits are rejected, two contributing changes are isolated',async t=>{
+  const root=tmp(t),parent=root+'/parent',trial=root+'/trial'
+  for(const d of [parent,trial])fs.mkdirSync(d)
+  for(const f of ['a','b']){
+    fs.writeFileSync(parent+'/'+f,'old')
+    fs.writeFileSync(trial+'/'+f,'new')
+  }
+  const opts={parent,trial,role:'ux',edits:[{file:'a'},{file:'b'}],run:root,prior:{smallTargets:2},next:{smallTargets:0},gains:['smallTargets']}
+  const cost=(dir,file)=>Number(fs.readFileSync(dir+'/'+file,'utf8')==='old')
+  await assert.rejects(prove({...opts,measure:async dir=>({metrics:{smallTargets:cost(dir,'a')}})}),/independent measured gain/)
+  const {proof}=await prove({...opts,measure:async dir=>({metrics:{smallTargets:cost(dir,'a')+cost(dir,'b')}})})
+  assert.deepEqual(proof.map(r=>r.without.smallTargets),[1,1])
+})
+test('queued tasks survive worker loss and respect a changed goal',async t=>{
+  const root=tmp(t),team={baseline:'original',config:'test',round:1,history:[]}
+  const input={focus:'fix controls',sources:{paths:['a.js','b.js']}}
+  const ask=async()=>({journey:'first',files:['a.js','secret','wrong.js'],backlog:[{journey:'second',files:['b.js']},{journey:'first'}]})
+  const no=()=>assert.fail('should resume')
+  const plan=await planWork(root,team,input,ask)
+  assert.deepEqual(plan.files,['a.js'])
+  assert.equal((await planWork(root,team,input,no)).resumed,true)
+  advance(root,team,plan,input.focus,'verified')()
+  team.round++
+  assert.equal((await planWork(root,team,input,no)).journey,'second')
+  assert.equal((await planWork(root,team,{...input,focus:'new'},async()=>({journey:'changed'}))).journey,'changed')
+})
+test('an open browser stream maintains supervision with no JS timer, and disconnect relinquishes it',async t=>{
+  const dir=tmp(t),root=home(dir)
+  const panel=await dashboard(dir,'test/model')
+  const conn=new AbortController()
+  t.after(()=>{conn.abort();panel.close()})
+  const html=await (await fetch(panel.url)).text()
+  const key=html.match(/const key="([^"]+)"/)[1]
+  assert.equal((await fetch(panel.url+'live')).status,403)
+  const res=await fetch(panel.url+'live',{headers:{'X-QA':key},signal:conn.signal})
+  assert.equal(res.status,200)
+  save(root+'/lock.json',{pid:process.pid})
+  save(root+'/control.json',{mode:'team',epoch:'test',beat:1})
+  const reader=res.body.getReader()
+  await reader.read()
+  await reader.read()
+  const now=read(root+'/control.json').beat
+  assert.ok(Date.now()-now<1500)
+  conn.abort()
+  await wait(2450)
+  assert.equal(read(root+'/control.json').beat,now)
+  control(dir,{action:'stop'})
+  assert.equal(control(dir,{action:'pulse',owner:'late'}).mode,'stopped')
+})

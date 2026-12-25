@@ -1,0 +1,35 @@
+{
+  "name": "opencode-continuous-qa",
+  "private": true,
+  "version": "3.0.0",
+  "type": "module",
+  "exports": {
+    "./server": "./server.ts",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "dependencies": {
+    "@babel/parser": "7.28.5",
+    "@opencode/plugin": "2.6.7",
+    "@types/node": "26.6.12",
+    "playwright": "1.66.1",
+    "typescript": "7.1.2"
+  },
+  "license": "MIT",
+  "description": "An engineering team for OpenCode Desktop that tests isolated changes and builds reviewable patches.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/grknylmz/opencode-continuous-qa.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit -p gui"
+  },
+  "overrides": {
+    "glob": "15.0.12",
+    "minimatch": "11.0.23",
+    "tar": "8.2.1"
+  }
+}

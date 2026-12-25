@@ -1,0 +1,88 @@
+import plugin from "@opencode/plugin"
+import ui from "@opencode/ui"
+export default plugin.defineWindow(ctx=>{
+  const sessions=ctx.GetService("Sessions"), server=ctx.GetService("Server")
+  const system=ctx.GetService("System"), browser=ctx.GetService("Browser")
+  const owner=system.RandomId()
+  let dir="", state:any={}, issue="", busy=false, request="", tab:BrowserTab|null=null
+  const model=()=>{
+    const m=ctx.GetService("Composer").Model()||sessions.Routed()
+    return m?.providerId&&m.modelId ? m.providerId+"/"+m.modelId : ""
+  }
+  async function send(directory:string,action:string,extra:any={}){
+    const res=await server.RpcAsync("continuous-qa","control",{data:JSON.stringify({action,owner,...extra})},{directory,server:"local",timeout:10})
+    if(!res.ok)throw Error(res.text||"QA server unavailable")
+    const v=res.json?.output??res.json
+    const data=JSON.parse(v.data)
+    if(data.error)throw Error(data.error)
+    return data
+  }
+  async function poll(action="pulse"){
+    const sess=sessions.Routed()
+    if(!sess||sess.serverId!=="local"||!sess.directory||busy&&action==="pulse")return
+    const directory=sess.directory
+    if(dir!==directory){dir=directory;state={};issue="";tab=null;request=""}
+    busy=true
+    try{
+      const data=await send(directory,action,(action==="start"||action==="team")?{model:model()}:{})
+      if(sessions.Routed()?.id!==sess.id)return
+      state=data;issue=""
+      const req=state.request
+      if(req&&(state.mode==="desktop"||state.mode==="team")&&/^http:\/\/127\.0\.0\.1:\d+\//.test(req.url)){
+        if(request!==req.id||!tab?.IsOpen()){
+          if(tab?.IsOpen()&&tab.Url().startsWith("http://127.0.0.1:"))tab.Close()
+          tab=await browser.OpenAsync({url:req.url,sessionId:sess.id,pane:"side"})
+          request=req.id
+        }
+        if(req.ready&&tab&&browser.Focused()?.Id===tab.Id&&tab.Url()===req.url&&!tab.Loading()){
+          try{
+            const shot=await tab.DevtoolsAsync("Page.captureScreenshot",{format:"png",fromSurface:true})
+            if(!shot?.data)throw Error("Browser returned no PNG")
+            await send(directory,"capture",{id:req.id,png:shot.data})
+          }catch(e){
+            if(!/focus|visible/i.test(String(e)))await send(directory,"capture",{id:req.id,error:String(e)})
+          }
+        }
+      }
+    }catch(e){issue=String(e).slice(0,240)}
+    finally{busy=false;panel.Refresh()}
+  }
+  const muted=(t:string)=>ui.text(t,{wrap:true,size:12,color:"text-weak"})
+  const line=(t:string)=>ui.text(t,{wrap:true,size:13})
+  const btn=(text:string,op:string,disabled=false)=>ui.button({text,disabled,variant:op==="team"?"primary":"outline",onPress:()=>poll(op)})
+  const panel=ctx.AddPanel({
+    id:"main",title:"Continuous QA",width:410,description:"Live testing and verified patches",
+    onFocus:()=>{void poll()},
+    render:(_v,props)=>{
+      if(sessions.Routed()?.serverId!=="local")return line("Open a local project session to use Continuous QA.")
+      const s=dir===props.directory?state:{}
+      const on=s.mode==="desktop"||s.mode==="team", results:any[]=s.results||[]
+      return ui.col({pad:18,gap:12,scrollY:true},[
+        ui.text("Continuous QA",{weight:"semibold",size:19}),
+        muted(props.directory),
+        ui.row({gap:6,wrap:true},[btn("Start team","team",on||!!s.live),btn("QA","start",on||!!s.live),btn("Pause","pause",!on),btn("Resume","resume",s.mode!=="paused"),btn("Stop","stop",!on&&s.mode!=="paused")]),
+        muted(on?"Running with "+s.model:"Start uses "+(model()||"the selected model")+" for source excerpts and screenshots. Use trusted demo data only."),
+        ui.divider(),
+        ui.text((s.mode==="paused"?"Paused · ":s.mode==="stopped"?"Stopped · ":"")+(s.phase||"Ready"),{size:16,weight:"semibold"}),
+        issue&&line(issue),s.other&&line("Another window owns this run."),
+        s.detail&&line(s.detail),
+        s.request&&tab&&ui.button({text:"Focus live test",onPress:()=>tab?.Show()}),
+        s.channel&&muted(s.channel),
+        s.engineering&&line("Round "+s.round+" · "+(s.testCount||s.bank||0)+" cases · "+s.calls+"/"+s.dailyCalls+" calls"),
+        ...(s.actions||[]).map((a:any)=>muted(a.role+" · "+a.status)),
+        results.length?line(results.filter((r:any)=>r.ok).length+" passed  /  "+results.length+" runs"):null,
+        ...results.map((r:any)=>muted((r.ok?"PASS   ":"FAIL    ")+r.label+(r.at!=null?"  ·  step "+(r.at+1):""))),
+        s.cause&&line(s.cause),
+        s.visual&&muted(s.visual.observed||""),
+        s.next&&ui.divider(),s.next&&ui.text("Next case",{weight:"medium"}),s.next&&line(s.next),
+        s.run&&ui.button({text:"Show evidence in Finder",onPress:()=>system.Reveal(s.run)}),
+        !s.patch&&s.teamRun&&ui.button({text:"Last verified team patch",onPress:()=>system.Reveal(s.teamRun+"/verified.patch")}),
+        s.patch&&ui.button({text:"Reveal verified patch",variant:"primary",onPress:()=>system.Reveal(s.patch)}),
+        s.root&&ui.button({text:"Copy QA folder path",variant:"ghost",onPress:()=>system.CopyText(s.root)})
+      ])
+    }
+  })
+  ctx.AddCommand({id:"open",title:"Continuous QA",slash:{name:"qa"},run:()=>ctx.GetService("Layout").OpenPanel("main")})
+  sessions.RoutedChanged.Connect(()=>{void poll()})
+  setInterval(()=>{void poll()},3000)
+})
