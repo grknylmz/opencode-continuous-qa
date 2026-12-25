@@ -112,5 +112,13 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     }
     return checks
   }
-  return {measure,play,verify}
+  // Exploration has no expectation. It shows an agent what a few steps lead to.
+  async function explore(src,test,label){
+    try{
+      validate({title:'Explore',steps:[...test.steps,{op:'visible',selector:'html'}],...(test.route?{route:test.route}:{})})
+      const {page,...r}=await serve(src,null,h=>chromiumRun(browser,h,{...test},run+'/'+label+'.png',undefined,true))
+      return {ok:r.ok,at:r.at,problem:r.invalid,page}
+    }catch(e){return {ok:false,problem:e.message.slice(0,300)}}
+  }
+  return {measure,play,verify,explore}
 }

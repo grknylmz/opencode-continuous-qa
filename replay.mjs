@@ -6,6 +6,7 @@ import {execFileSync} from 'node:child_process'
 import {chromium} from 'playwright'
 import {hash,home,read} from './state.mjs'
 import {host,validate,chromiumRun} from './web.mjs'
+import {createPool} from './pool.mjs'
 import {detectTests,snapshot,restricted,discover,dependencies} from './workspace.mjs'
 
 export async function replayPatch(dir,folder){
@@ -25,20 +26,28 @@ export async function replayPatch(dir,folder){
     c.stderr.resume()
     return c
   }
-  async function run(cwd,argv){
+  async function run(cwd,argv,ms=60000){
     const c=child(cwd,argv)
     let out=''
     c.stdout.on('data',x=>{if(out.length<10000)out+=x})
-    const t=setTimeout(c.stop,60000)
+    const t=setTimeout(c.stop,ms)
     try{
       const exit=await new Promise((ok,no)=>{c.on('error',no);c.on('close',ok)})
       if(exit===null)throw Error('Command crashed or timed out')
       return {out,exit}
     }finally{clearTimeout(t)}
   }
-  let browser
+  const suite=async cwd=>{for(const argv of Array.isArray(p.test[0])?p.test:[p.test])if((await run(cwd,argv,(p.testSeconds||(p.reuse?1200:60))*1000)).exit!==0)return false;return true}
+  let browser,pool
   try{
-    const files=snapshot(dir,base,p.exclude)
+    let from=dir
+    if(report.baseCommit){
+      // Branch work is checked against the commit it was built on.
+      if(!/^[0-9a-f]{40,64}$/.test(report.baseCommit))throw Error('Invalid base commit')
+      from=work+'/source'
+      execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null','worktree','add','--quiet','--detach',from,report.baseCommit],{cwd:dir,stdio:['ignore','ignore','pipe']})
+    }
+    const files=snapshot(from,base,p.exclude,p.complete===true)
     if(JSON.stringify(files)!==JSON.stringify(read(source+'/baseline.json')))throw Error('Stale patch. Project contents have changed.')
     if(report.engineering)detectTests(base,files,p)
     discover(dir,base,p)
@@ -51,11 +60,12 @@ export async function replayPatch(dir,folder){
       const onCopy=async(src,label,fn)=>{
         const cwd=work+'/'+label
         fs.cpSync(src,cwd,{recursive:true})
-        try{dependencies(dir,cwd,p);return await fn(cwd)}finally{fs.rmSync(cwd,{recursive:true,force:true})}
+        try{await dependencies(dir,cwd,p);return await fn(cwd)}finally{fs.rmSync(cwd,{recursive:true,force:true})}
       }
       const processFor=(folder,args)=>{const c=child(folder,args);c.stdout.resume();return c}
       const execute=async(cwd,argv)=>{const {out,exit}=await run(cwd,argv);return {stdout:out,code:exit}}
-      const lab=laboratory({run:work,root,profile:p,files,browser,onCopy,processFor,execute})
+      if(p.serve&&p.reuse)pool=createPool({root:work,dir,profile:()=>p,track:c=>{c.stop=()=>{try{process.kill(-c.pid,'SIGKILL')}catch{}};return c}})
+      const lab=laboratory({run:work,root,profile:p,files,browser,onCopy,processFor,execute,pool,scope:()=>p.scope||read(root+'/team.json').scope?.directories||[]})
       let parent=base
       if(report.proofHash){
         const proof=read(source+'/proof.json')
@@ -75,7 +85,7 @@ export async function replayPatch(dir,folder){
       for(const action of report.actions.filter(a=>a.status==='passed')){
         if(action.role==='fixer'){
           if(report.proofHash||!report.carried){
-            const ok=report.suiteFailed?await onCopy(parent,'suite',async cwd=>(await run(cwd,p.test)).exit===0):(await lab.play(parent,tests[0],'before')).ok
+            const ok=report.suiteFailed?await onCopy(parent,'suite',async cwd=>(await suite(cwd))):(await lab.play(parent,tests[0],'before')).ok
             if(ok)throw Error('Reported failure did not reproduce')
           }
         }else gains.push(...guard(previous.metrics,after.metrics,action.role))
@@ -87,7 +97,7 @@ export async function replayPatch(dir,folder){
       }
       await lab.verify(target,tests,'check')
       await lab.verify(target,tests,'repeat')
-      if(p.test)for(let i=0;i<2;i++)if(await onCopy(target,'suite',async cwd=>(await run(cwd,p.test)).exit!==0))throw Error('Project tests failed')
+      if(p.test)for(let i=0;i<2;i++)if(await onCopy(target,'suite',async cwd=>!(await suite(cwd))))throw Error('Project tests failed')
       console.log(JSON.stringify({verified:true,generatedCases:tests.length,repetitions:2,suite:p.test?'passed':'not configured',gains,before:before.metrics,after:after.metrics},null,2))
       return
     }
@@ -95,7 +105,7 @@ export async function replayPatch(dir,folder){
     async function check(src,test,label){
       const cwd=work+'/'+label
       fs.cpSync(src,cwd,{recursive:true})
-      dependencies(dir,cwd,p)
+      await dependencies(dir,cwd,p)
       if(!web){
         const {out,exit}=await run(cwd,[...p.command,test.input])
         return exit===test.exit&&out.trim()===test.expected
@@ -111,8 +121,11 @@ export async function replayPatch(dir,folder){
     const after=await check(target,tests.primary,'after')
     const adjacent=await check(target,tests.adjacent,'adjacent')
     if(before||!after||!adjacent)throw Error('Patch does not reproduce and fix the failure')
-    if(p.test)dependencies(dir,target,p)
-    if(p.test&&(await run(target,p.test)).exit!==0)throw Error('Project tests failed')
+    if(p.test)await dependencies(dir,target,p)
+    if(p.test&&!(await suite(target)))throw Error('Project tests failed')
     console.log('Verified in a fresh copy. Baseline failed, patched case and adjacent case passed.')
-  }finally{await browser?.close();fs.rmSync(work,{recursive:true,force:true})}
+  }finally{
+    pool?.close();await browser?.close()
+    if(fs.existsSync(work+'/source'))try{execFileSync('/usr/bin/git',['worktree','remove','--force',work+'/source'],{cwd:dir,stdio:'ignore'})}catch{}
+    fs.rmSync(work,{recursive:true,force:true})}
 }

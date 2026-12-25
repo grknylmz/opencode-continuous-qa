@@ -32,21 +32,21 @@ export function createPool({root,dir,profile,track=c=>c}){
     }
     return out
   }
-  function slot(name){
+  async function slot(name){
     if(!slots.has(name)){
       const cwd=home+'/'+name,mark=home+'/'+name+'.json',lock=lockfile()
       let saved=read(mark)
       if(saved.lock!==lock||!fs.existsSync(cwd)){
         fs.rmSync(cwd,{recursive:true,force:true});fs.mkdirSync(cwd,{recursive:true})
         saved={lock,files:{}}
-        dependencies(dir,cwd,profile())
+        await dependencies(dir,cwd,profile())
       }
       slots.set(name,{name,cwd,mark,lock,files:saved.files||{}})
     }
     return slots.get(name)
   }
-  function sync(name,src){
-    const s=slot(name),next={},changed=[]
+  async function sync(name,src){
+    const s=await slot(name),next={},changed=[]
     for(const f of walk(src)){
       const data=fs.readFileSync(src+'/'+f)
       next[f]=hash(data)
@@ -91,13 +91,13 @@ export function createPool({root,dir,profile,track=c=>c}){
   }
   return {
     async backend(name,src){
-      const changed=sync(name,src),s=slot(name)
+      const changed=await sync(name,src),s=slots.get(name)
       const dead=!s.origin||s.child.exitCode!==null||s.child.signalCode
       if(dead||changed.some(f=>/(^|\/)(package(-lock)?\.json|next\.config\.\w+|vite\.config\.\w+|drizzle\/)/.test(f)))await start(s)
       else if(changed.length)await wait(1500) // Let the development server notice the edit.
       return s.origin
     },
-    async workspace(name,src){sync(name,src);return slot(name).cwd},
+    async workspace(name,src){await sync(name,src);return slots.get(name).cwd},
     close(){for(const s of slots.values())stop(s);fs.rmSync(pids,{force:true})}
   }
 }

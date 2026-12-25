@@ -8,7 +8,7 @@ export function canAcknowledge(s,id,visible){
   return !!id&&s.request?.ready===true&&s.request.id===id&&
     (visible===true||(s.mode==='team'&&!s.requireFocus))
 }
-export async function dashboard(dir,model){
+export async function dashboard(dir,model,focus){
   const token=randomUUID(),owner=randomUUID()
   let last=Date.now(),origin
   const streams=new Set()
@@ -16,7 +16,7 @@ export async function dashboard(dir,model){
     if(!streams.size)return
     last=Date.now()
     try{
-      control(dir,{action:'pulse',owner})
+      control(dir,{action:'pulse',owner,viewer:true})
       for(const res of streams)if(!res.write('tick\n'))res.destroy()
     }catch{for(const res of streams)res.destroy()}
   }
@@ -47,19 +47,19 @@ export async function dashboard(dir,model){
       }
       if(req.method!=='POST'||req.headers.origin!==origin)return done(403)
       let body=''
-      for await(const b of req){body+=b;if(body.length>2048)return done(413)}
+      for await(const b of req){body+=b;if(body.length>8192)return done(413)}
       const {action,id,visible,settings}=JSON.parse(body)
-      if(!['pulse','start','team','stop','pause','resume'].includes(action))return done(400)
+      if(!['pulse','start','team','stop','pause','resume','finish'].includes(action))return done(400)
       last=Date.now()
-      const s=control(dir,{action,owner,model:settings?.model||model,settings})
+      const s=control(dir,{action,owner,viewer:true,model,focus:settings?.focus})
       if(canAcknowledge(s,id,visible))control(dir,{action:'capture',owner,id,mirror:true,focused:visible===true})
-      done(200,JSON.stringify({...s,project:path.basename(dir),model:s.live?s.model:model||s.model}),'application/json')
+      done(200,JSON.stringify({...s,project:path.basename(dir),model:s.live||['team','desktop','paused'].includes(s.mode)?s.model:model,suggestedFocus:focus}),'application/json')
     }catch(e){done(200,JSON.stringify({error:e.message}),'application/json')}
   })
   await new Promise((resolve,reject)=>srv.on('error',reject).listen(0,'127.0.0.1',resolve))
   origin='http://127.0.0.1:'+srv.address().port
   const close=()=>{clearInterval(timer);for(const stream of streams)stream.destroy();streams.clear();srv.close();srv.closeAllConnections?.()}
-  const timer=setInterval(()=>{pulse();if(Date.now()-last>600000)close()},2000)
+  const timer=setInterval(()=>{pulse();if(Date.now()-last>86400000)close()},2000)
   timer.unref?.()
   return {url:origin+'/',close}
 }

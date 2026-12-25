@@ -139,10 +139,14 @@ export function discover(dir,base,p){
   }
   if(p.dependencies&&!fs.existsSync(dir+'/node_modules'))throw Error('Missing local node_modules for the detected dev server')
 }
-export function dependencies(dir,cwd,p){
+// Copy-on-write clone. Asynchronous, so the worker keeps answering health checks.
+export async function dependencies(dir,cwd,p){
   if(!p.dependencies)return
   const src=dir+'/node_modules'
   if(!fs.existsSync(src)||fs.realpathSync(src)!==src)throw Error('A local node_modules folder is required')
-  const result=spawnSync('/bin/cp',['-cR',src,cwd+'/node_modules'],{timeout:900000})
-  if(result.status!==0)throw Error('Could not clone local dependencies into the test sandbox')
+  const code=await new Promise((resolve,reject)=>{
+    const c=spawn('/bin/cp',['-cR',src,cwd+'/node_modules'],{stdio:'ignore'})
+    c.on('error',reject);c.on('close',resolve)
+  })
+  if(code!==0)throw Error('Could not clone local dependencies into the test sandbox')
 }

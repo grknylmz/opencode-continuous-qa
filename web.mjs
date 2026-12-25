@@ -165,6 +165,7 @@ export async function ready(backend,profile,child,seconds){
   }
 }
 export async function host(folder,profile,stage,runProcess,running){
+  folder=fs.realpathSync(folder)
   let backend=running,child
   if(profile.serve&&!backend){
     const port=await freePort()

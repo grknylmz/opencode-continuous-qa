@@ -77,7 +77,7 @@ test('an open browser stream maintains supervision with no JS timer, and disconn
   control(dir,{action:'stop'})
   assert.equal(control(dir,{action:'pulse',owner:'late'}).mode,'stopped')
 })
-test('transient empty model reply retries in a fresh call respecting the budget',async t=>{
+test('transient empty model reply retries in a fresh call and is counted',async t=>{
   const {execFile}=await import('node:child_process')
   const {promisify}=await import('node:util')
   const {engine}=await import('../state.mjs')
@@ -98,12 +98,12 @@ fi
 `,{mode:0o700})
   save(plugin+'/runtime.json',{cli})
   const root=dir+'/.local/share/continuous-qa/projects/'+home(demo).split('/').at(-1)
-  save(root+'/profile.json',{runSeconds:20,dailyCalls:2,keepRuns:3,test:['/usr/bin/true']})
+  save(root+'/profile.json',{runSeconds:20,keepRuns:3,test:['/usr/bin/true']})
   save(root+'/control.json',{mode:'sprint',epoch:'test'})
   await promisify(execFile)(process.execPath,[plugin+'/worker.mjs',demo,'test'],{env:{...process.env,HOME:dir},timeout:20000})
   const status=read(root+'/status.json')
   assert.equal(status.phase,'Covered',status.detail)
-  assert.equal(read(root+'/budget.json').calls,2)
+  assert.equal(read(root+'/usage.json').calls,2)
   assert.equal(read(root+'/recoveries.json')[0].kind,'model-retry')
   assert.equal(read(root+'/control.json').mode,'complete')
 })

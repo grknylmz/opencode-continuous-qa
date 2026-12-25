@@ -87,6 +87,7 @@ export function openDelivery({root,dir,profile}){
   async function sync({ask,note,check}){
     if(!behind())return {changed:false}
     const s=store(),original=tip('refs/heads/'+s.branch),goal=tip('refs/heads/'+s.target)
+    if(!pending()){git(tree,['reset','--hard','--quiet',goal]);return {changed:true,conflicts:[],dropped:[]}}
     const log=line(dir,'log','--format=%s%n%b','--no-merges','refs/heads/'+s.target+'..refs/heads/'+s.branch).slice(0,8000)
     let feedback,dropped=[]
     for(let attempt=0;attempt<4;attempt++){

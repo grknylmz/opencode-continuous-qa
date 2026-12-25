@@ -64,7 +64,7 @@ function run(){
   const stage=fs.mkdtempSync(base+'/install-'), next=stage+'/plugin'
   try{
     mkdir(next)
-    const runtime=['dashboard','engineering','lab','metrics','planning','proof','qa','recovery','replay','state','web','worker','workspace']
+    const runtime=['dashboard','delivery','engineering','lab','metrics','planning','pool','proof','qa','recovery','replay','state','web','worker','workspace']
     for(const f of [...runtime.map(f=>f+'.mjs'),'gui','README.md','LICENSE','server.ts','dashboard.html','package.json','package-lock.json']){
       fs.cpSync(f,next+'/'+f,{recursive:true})
     }

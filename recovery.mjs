@@ -18,7 +18,7 @@ export function wake(root,dir,ctl,now=Date.now(),stop=false){
     const command=execFileSync('/bin/ps',['-ww','-p',String(pid),'-o','command='],{encoding:'utf8',timeout:1500}).trim()
     const worker=new URL('./worker.mjs',import.meta.url)
     if(!command.endsWith(' '+decodeURIComponent(worker.pathname)+' '+dir+' '+epoch))return
-    const signal=stop?'SIGTERM':age>42000?'SIGKILL':age>30000?'SIGTERM':'SIGCONT'
+    const signal=stop?'SIGTERM':age>150000?'SIGKILL':age>90000?'SIGTERM':'SIGCONT'
     process.kill(pid,signal)
     if(signal==='SIGTERM')process.kill(pid,'SIGCONT')
     if(!stop)event(root,'stalled-worker',{pid,signal,age:Math.round(age)})

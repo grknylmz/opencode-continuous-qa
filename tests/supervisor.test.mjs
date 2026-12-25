@@ -29,8 +29,7 @@ test('a suspended worker wakes, a dead worker is replaced and Stop prevents resp
   const root=home(app),lock=root+'/lock.json'
   assert.ok(root.startsWith(tmp+'/'))
   save(plugin+'/runtime.json',{node:process.execPath,cli:'/usr/bin/false'})
-  save(root+'/profile.json',{runSeconds:30,dailyCalls:1,keepRuns:4})
-  save(root+'/budget.json',{day:new Date().toISOString().slice(0,10),calls:1})
+  save(root+'/profile.json',{runSeconds:30,keepRuns:4})
   const pulse=()=>control(app,{action:'pulse',owner:'local-test'})
   const until=async fn=>{
     for(let i=0;i<120;i++){
@@ -39,7 +38,7 @@ test('a suspended worker wakes, a dead worker is replaced and Stop prevents resp
     }
     assert.fail('Timed out waiting for worker state')
   }
-  control(app,{action:'team',model:'test/model',owner:'local-test'})
+  control(app,{action:'team',model:'test/model',focus:'demo',owner:'local-test'})
   const epoch=read(root+'/control.json').epoch
   const stop=async()=>{
     control(app,{action:'stop'})
@@ -74,7 +73,7 @@ test('a suspended worker wakes, a dead worker is replaced and Stop prevents resp
     await until(()=>read(lock).pid&&read(lock).pid!==pid)
     assert.equal(read(lock).epoch,epoch)
     assert.equal(read(root+'/recoveries.json').at(-1).pid,read(lock).pid)
-    assert.equal(read(root+'/budget.json').calls,1)
+    assert.equal(fs.existsSync(root+'/usage.json'),false,'no model call without a runnable project')
   }finally{await stop()}
   assert.equal(pulse().mode,'stopped')
   assert.equal(pulse().live,false)

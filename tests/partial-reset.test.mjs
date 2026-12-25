@@ -37,6 +37,7 @@ test('two complementary proposals for one reset must satisfy both locked asserti
       return {cause:'Restore the initial form',edits:[{file:'reset.js',...change}]}
     }
     if(role==='verifier'){
+      if(!input.finalChecks)return {defect:true}
       assert.ok(input.finalChecks.every(x=>x.ok))
       return {accept:true,reason:'Verified both fields'}
     }
