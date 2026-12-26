@@ -81,8 +81,8 @@ function run(){
       }
       if(!fs.readdirSync(old+'/projects').length)fs.rmdirSync(old+'/projects')
     }
-    // Only the replaced program files go. Backups in the old folder stay.
-    for(const x of [oldPlugin,old+'/actors'])if(stat(x)?.isDirectory())fs.rmSync(x,{recursive:true,force:true})
+    // A running OpenCode still has the old actors folder open, so it stays, like the backups.
+    if(stat(oldPlugin)?.isDirectory())fs.rmSync(oldPlugin,{recursive:true,force:true})
   }
   const stage=fs.mkdtempSync(base+'/install-'), next=stage+'/plugin'
   try{
