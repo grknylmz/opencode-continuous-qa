@@ -1,5 +1,5 @@
 import {planWork,advance} from './planning.mjs'
-import {add} from './backlog.mjs'
+import {add,load} from './backlog.mjs'
 import {prove} from './proof.mjs'
 import fs from 'node:fs'
 import {hash,read,save} from './state.mjs'
@@ -17,6 +17,7 @@ const lanes={
   performance:'Reduce measured startup cost. Prefer adding defer to the existing script tag in place. If code touches the DOM inside a load or DOMContentLoaded listener, preserve the listener and minimize only the repeated work inside it. Each edit must also function independently. Do not change unrelated imports, exports or formatting. blockingScripts counts synchronous external scripts in head. replacementWrites counts node replacements up to load. Keep the final content. Address any remaining synchronous head scripts with safe defer when compatible. For benchmark reduce median cost by at least 10%. For scriptBytes save at least 5% and 1024 bytes.'
 }
 const building='Build this backlog item completely, so that every acceptance criterion holds for a real user. The acceptance test in primary was written first and fails because the item does not exist yet. Make it pass without weakening it. Follow the conventions, components, styling and wording of the surrounding code. Handle loading, empty and error states where they apply, keyboard use, and phone width. Build only what the criteria ask for. Return {"summary":"imperative commit title under 65 characters","cause":"what now exists and how it works, for the commit message, nothing about testing","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}],"create":[{"file":"new/relative/path.tsx","content":"complete file"}]}. Edit only listed editable files. Create new files where the project would put them. No tests, configuration, migrations, credentials or sign-in code. JSON escape newlines. If you need to see other files, return {"need":["relative/path"]} with up to 6 listed paths instead. If it cannot be built within these rules, return no edits and explain in cause.'
+const approving='Return {"accept":true,"reason":"...","missing":["..."]}. Review a new feature. Accept only if every acceptance criterion holds in the code and in the screenshots, not only in the test, if it follows the conventions of the project, handles errors and phone width sensibly, and changes nothing unrelated. Reject placeholders, fake data, code written only to satisfy the test, security problems and unfinished parts. Name what is missing precisely, because the builder gets your reason.'
 const scoping='Return {"directories":["path"],"routes":["/path"],"lanes":["ux"],"reason":"..."}. This is a large project. From the outline choose the directories that implement the user focus, including shared logic it depends on, up to 14 and as specific as possible. Routes are the start pages a user would visit for this focus, up to 12, without dynamic segments. Lanes are the technical audits that serve the focus. Choose from ux, architect and performance. Include architect only if the focus asks for code structure or maintainability.'
 export async function engineer(env){
   const state={}
@@ -106,7 +107,7 @@ async function engineeringRound(env,state){
   if(carry&&!known&&!suiteFailed){team.checked=fingerprint;team.suite=baselineSuite;save(file,{...team,round:round-1})}
   let sources=readSources(candidate,[profile.focus,...(large?[]:start.hints),team.history.at(-1)?.next].join(' '))
   const evidence={baselineSuite,suiteOnly,focus:profile.focus,sources,view,assessment:start,history:team.history,covered:team.tests.map(x=>x.title),explored:team.explored,visualIssues:team.visualIssues,routes:area.routes,lanes:area.lanes}
-  note('Scout','Choosing the next item',{before:start.metrics,suite:baselineSuite})
+  note(load(root).items.some(i=>['queued','active'].includes(i.status))?'Planning':'Scout','Looking for the next items',{before:start.metrics,suite:baselineSuite})
   // Behavior that stopped working after project changes is looked at first.
   for(const x of (team.recheck||[]).splice(0).reverse())add(root,{...x,kind:'check',source:'scout',criteria:[x.detail]},true)
   const plan=await planWork(root,team,evidence,ask)
@@ -149,7 +150,7 @@ async function engineeringRound(env,state){
     lockCases()
     note('Reproduce','Using the unchanged project suite',{next:plan.next})
   }else{
-    note('Designer',plan.journey,{next:plan.queue[0]?.title||plan.next})
+    note('Designer',plan.title||plan.journey,{next:plan.queue[0]?.title||plan.next})
     const testRequest=''+(feature?'This item is a feature that does not exist yet. Primary is its acceptance test. It must cover the criteria through visible labels and results, fail today only because the feature is missing, and pass once it is built. Address new controls by their visible text or accessible label as named in the criteria, never by invented ids or classes. ':'')+'Return {"primary":TEST,"adjacent":TEST}. For measured technical work return an ordinary passing smoke test of documented behavior and a control. The runner independently audits metrics. For a behavioral task test ONLY the current journey with primary. Do not assert incidental headings, spacing or styling. Assert every documented outcome of the action including each changed field. Choose a distinct known passing control for adjacent. Do not test unrelated reported defects. Derive exact expected values from requirements. The title states the journey and expected outcome. '+(browser?schema:'Each TEST is {"title":"...","input":"a single CLI argument","expected":"exact trimmed stdout","exit":0}.')
     const explore=' If you cannot see the controls or states this journey needs, first return {"explore":{"route":"/path","steps":[...]}} with the same step operations. You then receive the resulting page. Explore until you know the exact selectors, then return the tests.'
     const tries=large?4:2,observations=[]
@@ -213,7 +214,7 @@ async function engineeringRound(env,state){
   roles=suiteFailed||first?.ok===false?['builder']:roles.slice(0,1)
   if(roles[0]==='builder')built=true
   let wanted=[...plan.files]
-  let evidenceOfChange
+  let evidenceOfChange,approved
   const accepted=[]
   let measured=start,suite=baselineSuite
   for(const role of roles){
@@ -255,8 +256,8 @@ async function engineeringRound(env,state){
         for(;;){
           next=await measure(trial,'trial-'+role)
           if(next.controls<measured.controls)throw Error('Visible mobile control count decreased')
-          gains=guard(measured.metrics,next.metrics,role)
-          guard(start.metrics,next.metrics,role==='builder'?role:undefined)
+          gains=guard(measured.metrics,next.metrics,feature?'feature':role)
+          guard(start.metrics,next.metrics,feature?'feature':role==='builder'?role:undefined)
           if(feature){
             // Parts of a new feature depend on each other. Its acceptance test and the review decide.
             const now=await play(trial,tests[0],'built')
@@ -276,6 +277,12 @@ async function engineeringRound(env,state){
         }
         const checks=await verify(trial,tests,'trial-'+role)
         const passed=await checkSuite(trial)
+        if(feature){
+          // The verifier sends unfinished work straight back to the builder.
+          note('Verifier','Reviewing the feature against its acceptance criteria')
+          approved=await ask('verifier',approving,{plan:task,test:tests[0],checks,change:fix.edits,summary:fix.summary,explanation:fix.cause,sources:relevant},[run+'/built.png',run+'/trial-builder-mobile.png'])
+          if(approved.accept!==true)throw Error('Sent back by the Verifier. '+String(approved.reason)+(approved.missing?.length?' Missing: '+approved.missing.join('; '):''))
+        }
         fs.rmSync(candidate,{recursive:true});fs.renameSync(trial,candidate)
         accepted.push(...fix.edits)
         tell('Tester','The change works. '+checks.length+' checks pass'+(passed.status==='passed'?', project tests too':''))
@@ -295,7 +302,7 @@ async function engineeringRound(env,state){
         previous={rejected:fix.edits,serverErrors:e.serverErrors,reason:e.message,failedStep:e.step,page:e.page}
         actions.push({role,status:'rejected',reason:e.message})
         tell('Tester','The change was rejected. '+e.message)
-        if(!attempt)note('Revising',role+' · '+e.message)
+        note('Revising',e.message)
       }finally{fs.rmSync(trial,{force:true,recursive:true})}
     }
     if(role==='builder'&&!accepted.length){
@@ -328,13 +335,13 @@ async function engineeringRound(env,state){
   await verify(candidate,tests,'after-2')
   const finalMetrics=await measure(candidate,'after')
   if(team.initial&&!carry)guard(team.initial,finalMetrics.metrics,'builder')
-  guard(start.metrics,finalMetrics.metrics,roles[0]==='builder'?'builder':undefined)
+  guard(start.metrics,finalMetrics.metrics,feature?'feature':roles[0]==='builder'?'builder':undefined)
   guard(measured.metrics,finalMetrics.metrics)
-  for(const a of actions.filter(x=>x.status==='passed'))guard(start.metrics,finalMetrics.metrics,a.role)
+  for(const a of actions.filter(x=>x.status==='passed'))guard(start.metrics,finalMetrics.metrics,feature?'feature':a.role)
   suite=await checkSuite(candidate)
   results.push({label:suiteOnly?'final project suite':'final replay · '+tests.length+' cases',ok:true})
-  note('Verifier','Independent review of the patch, measurements and locked tests')
-  const review=await ask('verifier',feature?'Return {"accept":true,"reason":"...","missing":["..."]}. Review a new feature. Accept only if every acceptance criterion holds in the code and in the screenshots, not only in the test, if it follows the conventions of the project, handles errors and phone width sensibly, and changes nothing unrelated. Reject placeholders, fake data, code written only to satisfy the test, security problems and unfinished parts. Name what is missing precisely, because the builder gets your reason.':'Return {"accept":true,"reason":"...","next":"..."}. Evaluate this round using the per-region omissions in proof, the priority and the cumulative diff. Earlier promoted changes are already verified and out of scope. Reject a functional change that fixes any independent workflow without its own failing case. Passing controls must stay intact. For technical work a single measurable gain is sufficient. Require meaningful tests, preserved behavior, no metric gaming, no defects introduced. A functional fix needs a reproduced failure and two passes. For a library with suiteOnly, the unchanged project suite supplies these checks. Architecture, UX and performance changes instead require measured gains and passing regression cases. A missing optional project test command is allowed. Reject unrelated changes and changes that do not serve the user focus. In next recommend one testable engineering task only. No release, merge, or deployment advice.',{requirements:sources.excerpt['README.md'],plan:task,proof:evidenceOfChange.proof,tests,first,repeat,control,suiteOnly,repeatSuite,actions,earlier:team.history,baselineSuite,suite,finalChecks,finalMetrics,diff},browser?[run+'/after-1.png',run+'/after-mobile.png']:undefined)
+  if(!approved)note('Verifier','Independent review of the patch, measurements and locked tests')
+  const review=approved||await ask('verifier','Return {"accept":true,"reason":"...","next":"..."}. Evaluate this round using the per-region omissions in proof, the priority and the cumulative diff. Earlier promoted changes are already verified and out of scope. Reject a functional change that fixes any independent workflow without its own failing case. Passing controls must stay intact. For technical work a single measurable gain is sufficient. Require meaningful tests, preserved behavior, no metric gaming, no defects introduced. A functional fix needs a reproduced failure and two passes. For a library with suiteOnly, the unchanged project suite supplies these checks. Architecture, UX and performance changes instead require measured gains and passing regression cases. A missing optional project test command is allowed. Reject unrelated changes and changes that do not serve the user focus. In next recommend one testable engineering task only. No release, merge, or deployment advice.',{requirements:sources.excerpt['README.md'],plan:task,proof:evidenceOfChange.proof,tests,first,repeat,control,suiteOnly,repeatSuite,actions,earlier:team.history,baselineSuite,suite,finalChecks,finalMetrics,diff},browser?[run+'/after-1.png',run+'/after-mobile.png']:undefined)
   if(review.accept!==true){
     remember('rejected',{...completed,reason:review.reason,next:review.next})
     throw Error('Independent review rejected the change. '+review.reason)

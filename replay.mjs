@@ -80,7 +80,8 @@ export async function replayPatch(dir,folder){
       const before=await lab.measure(base,'base')
       const previous=parent===base?before:await lab.measure(parent,'parent')
       const after=await lab.measure(target,'patched')
-      guard(before.metrics,after.metrics)
+      const feature=read(source+'/proof.json',[])[0]?.feature?'feature':undefined
+      guard(before.metrics,after.metrics,feature)
       guard(report.after,after.metrics)
       const gains=[]
       for(const action of report.actions.filter(a=>a.status==='passed')){

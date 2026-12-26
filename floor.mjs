@@ -18,6 +18,7 @@ export function snapshot(dir,itemId){
     const a=floor.agents?.[id]||{state:'idle'},own=log.filter(e=>e.who.toLowerCase()===id)
     agents[id]={...a,state:!running&&a.state==='working'?'idle':a.state,live:running&&a.state==='working'&&live.get(a.session)||undefined,log:own.slice(-40).map(({at,text,kind,item})=>({at,text,kind,item}))}
   }
+  agents.factory={state:'idle',log:log.filter(e=>e.who==='Factory'||e.end).slice(-40).map(({at,text,kind,item})=>({at,text,kind,item}))}
   const by=x=>b.items.filter(i=>x.includes(i.status)),recent=(x,n)=>by(x).sort((p,q)=>(q.shipped||q.finished||0)-(p.shipped||p.finished||0)).slice(0,n).map(brief)
   const chosen=itemId&&b.items.find(i=>i.id===Number(itemId)),folder=chosen&&root+'/evidence/'+chosen.id
   return {now:Date.now(),project:path.basename(dir),directory:dir,mode:s.mode,live:!!s.live,running,phase:s.phase,detail:s.detail,nextRun:s.nextRun,model:s.model,goal:s.focus,round:s.round,calls:s.calls,totalCalls:s.totalCalls,tests:s.bank||0,finishing:s.finishing,

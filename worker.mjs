@@ -131,7 +131,7 @@ async function requestModel(role,task,input,image){
   const c=spawn(runtime.cli,[...argv,message],{cwd:dataRoot+'/actors',detached:true,stdio:['ignore','pipe','pipe']})
   const fail=text=>{floor.agent(role,{state:'failed',text});return Object.assign(Error(role+': '+text),{provider:true,final:/no credit left/.test(text)})}
   const who=role[0].toUpperCase()+role.slice(1)
-  floor.agent(role,{state:'working',text:'Reading '+Math.round(Buffer.byteLength(prompt)/1000)+' KB of evidence'+(images.length?' and '+images.length+' screenshot'+(images.length>1?'s':''):''),call:true})
+  floor.agent(role,{state:'working',text:'Reading '+Math.max(1,Math.round(Buffer.byteLength(prompt)/1000))+' KB of evidence'+(images.length?' and '+images.length+' screenshot'+(images.length>1?'s':''):''),call:true})
   let text='',id,problem='',pending=''
   // Output arrives line by line, so the floor can show an agent while it works.
   c.stdout.on('data',d=>{

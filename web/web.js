@@ -5,6 +5,8 @@ const kids=list=>(list||[]).flat().filter(x=>x!==null&&x!==undefined&&x!==false&
 function style(p={}){
   const s={flexShrink:p.shrink===false?0:undefined,flexGrow:p.grow,flexBasis:p.grow&&p.w===undefined?0:undefined,width:px(p.w),height:px(p.h),minWidth:px(p.minW),minHeight:px(p.minH),maxWidth:px(p.maxW),maxHeight:px(p.maxH),opacity:p.opacity}
   for(const [k,css] of [['pad','padding'],['px','paddingInline'],['py','paddingBlock'],['pt','paddingTop'],['pr','paddingRight'],['pb','paddingBottom'],['pl','paddingLeft'],['mt','marginTop'],['mb','marginBottom'],['ml','marginLeft'],['mr','marginRight']])if(p[k]!==undefined)s[css]=px(p[k])
+  // Children paint in order, as they do natively.
+  if(!p.pin)s.position='relative'
   if(p.pin){s.position='absolute';s.pointerEvents='none';for(const k in p.pin)s[k]=px(p.pin[k])}
   if(p.color)s.color=color(p.color)
   const [kind,sec,a]=(p.loop||'').split(':')
@@ -22,10 +24,10 @@ const el=(tag,p,s,children=[])=>{
   return n
 }
 const flex={start:'flex-start',end:'flex-end',center:'center',stretch:'stretch',between:'space-between'}
-const box=dir=>(p={},c)=>el('div',p,{display:'flex',flexDirection:dir==='row'?'row':'column',position:p.pin?undefined:'relative',gap:px(p.gap),alignItems:p.center?'center':flex[p.align],justifyContent:p.center?'center':flex[p.justify],flexWrap:p.wrap?'wrap':undefined,background:p.gradient?'linear-gradient('+(p.angle??90)+'deg,'+p.gradient.map(color).join(',')+')':color(p.fill),border:p.border?(p.borderWidth||1)+'px solid '+color(p.border):undefined,borderRadius:px(p.radius),overflow:p.clip?'hidden':undefined,overflowY:p.scrollY?'auto':undefined,overflowX:p.scrollX?'auto':undefined,...(p.scale?{scale:String(p.scale)}:{}),...style(p)},kids(c))
+const box=dir=>(p={},c)=>el('div',p,{display:'flex',flexDirection:dir==='row'?'row':'column',gap:px(p.gap),alignItems:p.center?'center':flex[p.align],justifyContent:p.center?'center':flex[p.justify],flexWrap:p.wrap?'wrap':undefined,background:p.gradient?'linear-gradient('+(p.angle??90)+'deg,'+p.gradient.map(color).join(',')+')':color(p.fill),border:p.border?(p.borderWidth||1)+'px solid '+color(p.border):undefined,borderRadius:px(p.radius),overflow:p.clip?'hidden':undefined,overflowY:p.scrollY?'auto':undefined,overflowX:p.scrollX?'auto':undefined,...(p.scale?{scale:String(p.scale)}:{}),...style(p)},kids(c))
 const ui={row:box('row'),col:box('col'),box:box('col'),spacer:p=>el('div',p,style(p)),
   text:(t,p={})=>{const n=el('div',p,{fontSize:px(p.size||13),fontWeight:{medium:500,semibold:600,bold:700}[p.weight]||400,letterSpacing:px(p.tracking),lineHeight:p.lineHeight?px(p.lineHeight):'1.35',fontVariantNumeric:p.tabular?'tabular-nums':undefined,...style(p),...(p.noWrap||p.truncate?{whiteSpace:'pre',overflow:p.truncate?'hidden':undefined,textOverflow:p.truncate?'ellipsis':undefined}:{}),...(p.maxLines?{display:'-webkit-box',webkitBoxOrient:'vertical',webkitLineClamp:String(p.maxLines),overflow:'hidden'}:{})},[t]);n.className='t'+(p.mono?' mono':'');return n},
-  icon:(name,p={})=>{const n=el('div',p,{width:px(p.size||16),height:px(p.size||16),lineHeight:0,flexShrink:0,...style(p)});n.innerHTML=icons.get(name)||'';if(!icons.has(name)){icons.set(name,'');fetch('/icons/'+name+'.svg').then(r=>r.text()).then(t=>{icons.set(name,t);draw()})}return n},
+  icon:(name,p={})=>{const n=el('div',p,{...style(p),width:px(p.size||16),height:px(p.size||16),lineHeight:0,flexShrink:0});n.innerHTML=icons.get(name)||'';if(!icons.has(name)){icons.set(name,'');fetch('/icons/'+name+'.svg').then(r=>r.text()).then(t=>{icons.set(name,t);draw()})}return n},
   button:p=>{const n=el('button',p,style(p),[p.text]);n.className='b '+(p.variant||'');n.disabled=!!p.disabled;n.press=p.onPress;return n},
   iconButton:p=>{const n=el('button',p,style(p),[ui.icon(p.icon,{size:15})]);n.className='i';n.setAttribute('aria-label',p.label);n.press=p.onPress;return n}}
 // Keep scroll position, focus and running animations between draws.
@@ -50,8 +52,10 @@ const post=async(action,x={})=>{const r=await fetch('/',{method:'POST',signal:Ab
 function draw(){
   if(!data)return
   const last=Object.entries(data.agents).filter(([,a])=>a.log.length).sort((a,b)=>b[1].log.at(-1).at-a[1].log.at(-1).at)[0]?.[0]
-  const tree=floor(ui,{...data,now:Date.now()-data.skew},{...state,last,width:innerWidth,field:()=>{const n=el('div',{key:'field'},{width:'100%'});n.keep=true;n.append(input);return n},image:(id,name)=>{const n=el('img',{key:name},{width:'100%',borderRadius:'9px',border:'1px solid var(--border-weak)',display:'block'});n.src='/shot/'+id+'/'+name+'?k='+window.KEY;return n}},act)
+  const tree=floor(ui,{...data,now:Date.now()-data.skew},{...state,last,width:innerWidth,field:()=>{const n=el('div',{key:'field'},{width:'100%'});n.keep=true;n.dataset.field='';return n},image:(id,name)=>{const n=el('img',{key:name},{width:'100%',borderRadius:'9px',border:'1px solid var(--border-weak)',display:'block'});n.src='/shot/'+id+'/'+name+'?k='+window.KEY;return n}},act)
   app.firstChild?morph(app.firstChild,tree):app.append(tree)
+  // One real input survives every redraw, with its text and focus.
+  const place=app.querySelector('[data-field]');if(place&&input.parentNode!==place)place.append(input)
 }
 async function act(name,x){
   try{

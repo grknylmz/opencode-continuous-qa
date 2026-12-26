@@ -16,11 +16,13 @@ export function guard(before,after,role){
   for(const [key,n] of Object.entries(before)){
     if(!Number.isFinite(after[key])||after[key]<0)throw Error('Missing measurement '+key)
     // A repair may need a branch. Only refactoring is judged by structure.
-    if(role==='builder'&&['complexityExcess','duplicateBodies'].includes(key))continue
+    if(['builder','feature'].includes(role)&&['complexityExcess','duplicateBodies'].includes(key))continue
+    // New functions need new code.
+    if(role==='feature'&&key==='scriptBytes')continue
     const tolerance=key==='benchmark'?n*.05:key==='scriptBytes'?Math.max(256,n*.01):0
     if(after[key]>n+tolerance)throw Error('Regression in '+key+' ('+n+' → '+after[key]+')')
   }
-  if(!role||role==='builder')return []
+  if(!role||['builder','feature'].includes(role))return []
   const gains=targets(role,before).filter(k=>{
     const minimum=k==='scriptBytes'?Math.max(1024,before[k]*.05):k==='benchmark'?before[k]*.1:1
     return before[k]-after[k]>=minimum

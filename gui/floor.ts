@@ -13,6 +13,7 @@ export const crew: Any = {
   ux: { name: "UX", job: "Usability", color: "#E26BE8" },
   architect: { name: "Architect", job: "Code structure", color: "#1FC7B6" },
   performance: { name: "Performance", job: "Speed", color: "#E3C22B" },
+  factory: { name: "Factory", job: "Runs the app and the sandbox", color: "#9AA5B8" },
 }
 const line = [["plan", "PLAN", "planner"], ["test", "TEST FIRST", "designer"], ["build", "BUILD", "builder"], ["inspect", "INSPECT", "tester"], ["approve", "APPROVE", "verifier"], ["ship", "SHIP", "shipper"]]
 const kinds: Any = { feature: ["Feature", "#7C83FF"], bug: ["Bug", "#FF5D5D"], improvement: ["Improvement", "#1FC7B6"], check: ["Check", "#8A94A6"] }
@@ -107,7 +108,7 @@ export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => v
     ui.text("#" + d.item.id, { size: 20, weight: "bold", tabular: true, color: at >= 0 ? crew[line[at][2]].color : "text-strong" }),
     ui.col({ gap: 3, grow: 1, minW: 0 }, [
       ui.text(d.item.title, { size: 15, weight: "semibold", color: "text-strong", maxLines: 2, wrap: true }),
-      ui.row({ gap: 8, align: "center" }, [chip(d.item.kind), small((d.item.criteria?.length || 0) + (d.item.criteria?.length === 1 ? " criterion" : " criteria") + (d.item.attempt > 1 ? "  ·  second attempt" : "")), d.rework > 0 && ui.text("Sent back " + d.rework + "×", { size: 11, weight: "medium", color: "#FF5D5D" })]),
+      ui.row({ gap: 8, align: "center" }, [chip(d.item.kind), small([d.item.criteria?.length ? d.item.criteria.length + (d.item.criteria.length === 1 ? " criterion" : " criteria") : "", d.item.attempt > 1 ? "second attempt" : ""].filter(Boolean).join("  ·  ")), d.rework > 0 && ui.text("Sent back " + d.rework + "×", { size: 11, weight: "medium", color: "#FF5D5D" })]),
     ]),
     d.since && on && ui.col({ align: "end", gap: 1, shrink: false }, [ui.text(clock(now - d.since), { size: 18, weight: "semibold", tabular: true, color: "text-strong" }), caps("AT STATION", { size: 8 })]),
   ]) : ui.row({ key: "item", gap: 10, align: "center", w: "full", radius: 12, border: "border-weak", px: 14, py: 14 }, [
@@ -158,7 +159,7 @@ export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => v
   }
   const card = (id: string) => {
     const a = d.agents[id] || {}, c = crew[id], working = a.state === "working", used = working || a.state === "done" || a.state === "failed", log = (a.log || []).filter((e: Any) => e.kind !== "thought").slice(-3)
-    return ui.col({ key: "a-" + id, gap: 9, radius: 13, clip: 13, fill: "surface-1", border: working ? c.color : s.agent === id ? "border-strong" : "border-weak", borderWidth: working ? 1.5 : 1, pad: 12, minH: 138, opacity: used || log.length ? 1 : 0.62, hover: "surface-hover", layout: true, onPress: () => act("agent", s.agent === id ? null : id) }, [
+    return ui.col({ key: "a-" + id, gap: 9, w: "full", grow: 1, radius: 13, clip: 13, fill: "surface-1", border: working ? c.color : s.agent === id ? "border-strong" : "border-weak", borderWidth: working ? 1.5 : 1, pad: 12, minH: 138, opacity: used || log.length ? 1 : 0.62, hover: "surface-hover", layout: true, onPress: () => act("agent", s.agent === id ? null : id) }, [
       working && tint(c.color, 0.08),
       ui.row({ gap: 9, align: "center", w: "full" }, [
         tile(id, 28, used),
