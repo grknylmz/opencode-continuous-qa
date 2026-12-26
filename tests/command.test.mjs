@@ -34,3 +34,15 @@ test('one command starts the team, repeats safely, changes focus and never stops
   }finally{control(app,{action:'stop'});for(let i=0;i<100&&inspect(app).live;i++)await wait(100)}
   assert.match(describeTeam(app),/Team: stopped/)
 })
+
+test('a model picked in the window is found before the session stores it, and nothing is guessed',async()=>{
+  const {createPicks,parseModel,modelRef}=await import('../team.mjs')
+  const p=createPicks()
+  let t=Date.now();assert.equal(await p.find('s',2000),undefined);assert.ok(Date.now()-t<200,'no wait without a window')
+  p.set('','a/draft');assert.equal(await p.find('s',250),'a/draft')
+  p.set('other','a/other');p.set('s','a/old')
+  const found=p.find('s',2000);setTimeout(()=>p.set('s','a/new#high'),150)
+  assert.equal(await found,'a/new#high')
+  assert.deepEqual(parseModel('x/y/z#low'),{providerID:'x',id:'y/z',variant:'low'});assert.equal(modelRef(parseModel('x/y/z#low')),'x/y/z#low')
+  assert.throws(()=>parseModel('nope'),/provider/)
+})

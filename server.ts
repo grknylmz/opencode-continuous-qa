@@ -1,7 +1,7 @@
 import {execFile} from 'node:child_process'
 import {Plugin,Rpc} from '@opencode/plugin'
 import {control,pulseAll} from './state.mjs'
-import {describeTeam,startTeam} from './team.mjs'
+import {createPicks,describeTeam,modelRef,parseModel,startTeam} from './team.mjs'
 import {dashboard} from './dashboard.mjs'
 const payload={type:'object',properties:{data:{type:'string'}},required:['data'],additionalProperties:false} as const
 const rpc=Rpc.define({id:'continuous-qa',methods:{control:{input:payload,output:payload,errors:{}}},events:{}})
@@ -28,27 +28,62 @@ export default Plugin.define({
     // The label shows in the chat at once. The model only repeats the result.
     const say=(sessionID:string,label:string,text:string)=>ctx.session.synthetic({sessionID,description:label,
       text:'Result of a Continuous QA command. A separate background team does the work. Tell me this result in a few short lines. Do not use tools, open anything or start working on the focus yourself.\n\n'+text})
-    const sessionModel=async(sessionID:string)=>{
-      const m=(await ctx.session.get({sessionID})).model
-      if(!m)throw Error('Pick a model in this session, then run /qa-live again')
+    const picks=createPicks()
+    const catalog=async():Promise<any[]>=>{
       const models:any=await ctx.model.list().catch(()=>undefined)
-      const list=Array.isArray(models)?models:models?.data
-      const info=Array.isArray(list)?list.find((x:any)=>x.providerID===m.providerID&&x.id===m.id):undefined
-      if(info&&!info.capabilities.input.includes('image'))throw Error('The team reviews screenshots, but this session\'s model cannot read images. Pick another model, then run /qa-live again')
-      return m.providerID+'/'+m.id+(m.variant?'#'+m.variant:'')
+      return Array.isArray(models)?models:models?.data||[]
     }
-    const command=(name:string,description:string,run:(sessionID:string,text:string)=>Promise<[string,string]>|[string,string])=>({name,description,
+    const checked=async(m:any)=>{
+      const info=(await catalog()).find(x=>x.providerID===m.providerID&&x.id===m.id)
+      if(info&&!info.capabilities.input.includes('image'))throw Error('The team reviews screenshots, but '+modelRef(m)+' cannot read images. Pick another model, then run /qa-live again')
+      return modelRef(m)
+    }
+    const known=async(sessionID:string)=>{
+      const saved=(await ctx.session.get({sessionID})).model
+      if(saved)return checked(saved)
+      const picked=await picks.find(sessionID)
+      if(!picked)return
+      const m=parseModel(picked),ref=await checked(m)
+      await ctx.session.switchModel({sessionID,model:m})
+      return ref
+    }
+    // Asks in the chat instead of guessing which model may spend money.
+    const askModel=async(sessionID:string)=>{
+      const usable=(await catalog()).filter(x=>x.enabled!==false&&x.capabilities?.input?.includes('image'))
+      const recent:any=await ctx.session.list({limit:60}).catch(()=>undefined)
+      const refs=[...new Set<string>([...(recent?.data||[]).filter((x:any)=>x.model&&!x.agent?.startsWith('qa-')).map((x:any)=>modelRef(x.model)),...usable.map(modelRef)])]
+        .filter(r=>{const m=parseModel(r);return usable.some(x=>x.providerID===m.providerID&&x.id===m.id)})
+      if(!refs.length)throw Error('No model that can read images is available')
+      const form=await ctx.session.form.create({sessionID,title:'Which model should the QA team use?',fields:[{key:'model',type:'string',title:'Model',description:'Recently used models come first. You can also type provider/model#effort.',required:true,custom:true,options:refs.map(r=>({value:r,label:r}))}]})
+      for(let i=0;i<1800;i++){
+        await new Promise(r=>setTimeout(r,1000))
+        const {state}:any=await ctx.session.form.get({sessionID,formID:form.id})
+        if(state.status==='cancelled')return
+        if(state.status!=='answered')continue
+        const m=parseModel(state.answer.model),ref=await checked(m)
+        await ctx.session.switchModel({sessionID,model:m})
+        return ref
+      }
+    }
+    const command=(name:string,description:string,run:(sessionID:string,text:string)=>Promise<[string,string]|undefined>|[string,string])=>({name,description,
       execute:async({sessionID,prompt}:{sessionID:string,prompt:{text?:string}})=>{
-        let reply:[string,string]
+        let reply:[string,string]|undefined
         try{reply=await run(sessionID,prompt.text?.trim()||'')}
         catch(e){const message=e instanceof Error?e.message:String(e);reply=['QA team: '+message,'The command failed. '+message]}
-        await say(sessionID,...reply)
+        if(reply)await say(sessionID,...reply)
       }})
     await ctx.command.transform(editor=>{
       editor.add(command('qa-live','Start the whole QA team on a focus, e.g. /qa-live chat must work without errors',async(sessionID,focus)=>{
-        const r=await startTeam(dir,{model:focus?await sessionModel(sessionID):undefined,focus,owner})
-        const title={started:'QA team started',restarted:'QA team restarted with the new focus',resumed:'QA team resumed',running:'QA team is already running'}[r.result]
-        return [title+' · '+r.focus,title+'.\nFocus: '+r.focus+'\nModel: '+r.model+'\nIt works in the background while OpenCode Desktop is open, with no limit on model calls. /qa-status shows progress. /qa-stop ends it.']
+        const begin=async(model?:string):Promise<[string,string]>=>{
+          const r=await startTeam(dir,{model,focus,owner})
+          const title={started:'QA team started',restarted:'QA team restarted with the new focus',resumed:'QA team resumed',running:'QA team is already running'}[r.result]
+          return [title+' · '+r.model+' · '+r.focus,title+'.\nFocus: '+r.focus+'\nModel: '+r.model+'\nIt works in the background while OpenCode Desktop is open, with no limit on model calls. /qa-status shows progress. /qa-stop ends it.']
+        }
+        if(!focus)return begin()
+        const model=await known(sessionID)
+        if(model)return begin(model)
+        // Answering can take a while, so the command itself does not wait.
+        void askModel(sessionID).then(async m=>{if(m)await say(sessionID,...await begin(m))}).catch(e=>say(sessionID,'QA team: '+(e?.message||e),'The command failed. '+(e?.message||e))).catch(e=>console.error('Continuous QA',e))
       }))
       editor.add(command('qa-status','Show what the QA team is doing and what it fixed',()=>['QA team status',describeTeam(dir)]))
       editor.add(command('qa-stop','Stop the QA team in this project',()=>{
@@ -60,6 +95,8 @@ export default Plugin.define({
       try{
         if(!message||typeof message!=='object'||!('data' in message)||typeof message.data!=='string')throw Error('Missing control data')
         const input=JSON.parse(message.data)
+        if(input.action==='pick'){parseModel(input.model);picks.set(input.session,input.model);return {data:'{}'}}
+        if(input.action==='picks')return {data:JSON.stringify(picks.list())}
         return {data:JSON.stringify(input.action==='dashboard'?await open(input.model,input.focus):control(dir,input))}
       }catch(e){return {data:JSON.stringify({error:String(e)})}}
     }})

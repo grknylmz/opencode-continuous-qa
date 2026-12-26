@@ -36,3 +36,26 @@ export function describeTeam(dir){
     d?.merges.length&&'Merged into local '+d.target+': '+d.merges.reduce((n,m)=>n+(m.commits||0),0),
     s.unresolved?.length&&'Unresolved: '+s.unresolved.slice(-5).map(u=>u.journey.slice(0,120)).join(' | ')].filter(Boolean).join('\n')
 }
+
+export const modelRef=m=>m.providerID+'/'+m.id+(m.variant?'#'+m.variant:'')
+export function parseModel(text){
+  const m=/^([^/#\s]+)\/([^#\s]+)(?:#([^#\s]+))?$/.exec(String(text||'').trim())
+  if(!m)throw Error('Write the model as provider/model')
+  return {providerID:m[1],id:m[2],...(m[3]?{variant:m[3]}:{})}
+}
+// Desktop stores a picked model on the session only with its first normal
+// prompt. Until then only the window knows it, so each window reports it here.
+export function createPicks(){
+  const picks=new Map()
+  return {
+    set(session,model){picks.delete(session||'');picks.set(session||'',{model,at:Date.now()});while(picks.size>50)picks.delete(picks.keys().next().value)},
+    list:()=>Object.fromEntries(picks),
+    async find(session,ms=4000){
+      const since=Date.now(),fresh=(k,after)=>{const p=picks.get(k);return p&&p.at>=after?p.model:undefined}
+      // A new session was a draft a moment ago. Skip the wait if no window reports.
+      if(![...picks.values()].some(p=>p.at>since-15000))return
+      while(Date.now()-since<ms){const m=fresh(session,since+1);if(m)return m;await wait(100)}
+      return fresh(session,since-15000)||fresh('',since-15000)
+    }
+  }
+}

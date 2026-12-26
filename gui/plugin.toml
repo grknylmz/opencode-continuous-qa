@@ -1,6 +1,6 @@
 id = "continuous-qa"
 name = "Continuous QA"
-version = "3.6.0"
+version = "3.6.1"
 contract = "1.22"
 entry = "init.ts"
 description = "Explore a disposable copy, test in the browser, and review verified patches."

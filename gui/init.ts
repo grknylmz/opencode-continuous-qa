@@ -17,6 +17,15 @@ export default plugin.defineWindow(ctx=>{
     if(data.error)throw Error(data.error)
     return data
   }
+  // The server learns a picked model only with the first normal prompt.
+  async function reportModel(){
+    try{
+      const composer=ctx.GetService("Composer"),m=composer.Model(),sess=sessions.Routed()
+      const directory=sess?.directory||composer.Directory()
+      if(!m||!directory||sess&&sess.serverId!=="local")return
+      await send(directory,"pick",{session:sess?.id,model:m.providerId+"/"+m.modelId+(m.variant?"#"+m.variant:"")})
+    }catch{}
+  }
   async function poll(action="pulse"){
     const sess=sessions.Routed()
     if(!sess||sess.serverId!=="local"||!sess.directory||busy&&action==="pulse")return
@@ -92,5 +101,8 @@ export default plugin.defineWindow(ctx=>{
   })
   ctx.AddCommand({id:"open",title:"Continuous QA",slash:{name:"qa"},run:()=>ctx.GetService("Layout").OpenPanel("main")})
   sessions.RoutedChanged.Connect(()=>{void poll()})
+  ctx.GetService("Composer").Submitted.Connect(()=>{void reportModel()})
+  sessions.RoutedChanged.Connect(()=>{void reportModel()})
+  setInterval(()=>{void reportModel()},2000)
   setInterval(()=>{void poll()},3000)
 })
