@@ -1,6 +1,9 @@
 import {execFile} from 'node:child_process'
 import {Plugin,Rpc} from '@opencode/plugin'
-import {control,pulseAll} from './state.mjs'
+import path from 'node:path'
+import fs from 'node:fs'
+import {attach,due,watchCommand} from './feed.mjs'
+import {control,engine,home,pulseAll,read} from './state.mjs'
 import {createPicks,describeTeam,modelRef,parseModel,startTeam} from './team.mjs'
 import {dashboard} from './dashboard.mjs'
 const payload={type:'object',properties:{data:{type:'string'}},required:['data'],additionalProperties:false} as const
@@ -19,10 +22,23 @@ export default Plugin.define({
     // Started projects keep running while Desktop is open, even with no dashboard.
     const owner='desktop:'+process.pid
     let busy=false
+    // Shared by every project instance of this plugin in the server process.
+    const streams:Set<string>=(globalThis as any)[Symbol.for('continuous-qa.streams')]??=new Set()
+    const stream=(project:string)=>{
+      const root=home(project),sessionID=streams.has(root)?undefined:due(root)
+      if(!sessionID)return
+      streams.add(root)
+      // Returns when the block ends. The plugin context has no session shell call.
+      execFile(read(engine+'/runtime.json').cli,['api','post','/api/session/'+sessionID+'/shell','--data',JSON.stringify({command:watchCommand(root)})],{cwd:engine},async error=>{
+        streams.delete(root)
+        // Stop streaming to a chat that was deleted.
+        if(error&&!await ctx.session.get({sessionID}).catch(()=>undefined))fs.rmSync(root+'/chat.json',{force:true})
+      })
+    }
     const supervise=setInterval(async()=>{
       if(busy)return
       busy=true
-      try{if(await desktopOpen())pulseAll(owner)}catch(e){console.error('Continuous QA supervisor',e)}finally{busy=false}
+      try{if(await desktopOpen())for(const project of pulseAll(owner))stream(project)}catch(e){console.error('Continuous QA supervisor',e)}finally{busy=false}
     },3000)
     supervise.unref?.()
     // The label shows in the chat at once. The model only repeats the result.
@@ -76,8 +92,10 @@ export default Plugin.define({
       editor.add(command('qa-live','Start the whole QA team on a focus, e.g. /qa-live chat must work without errors',async(sessionID,focus)=>{
         const begin=async(model?:string):Promise<[string,string]>=>{
           const r=await startTeam(dir,{model,focus,owner})
+          attach(home(dir),sessionID)
+          const project=path.basename(dir)
           const title={started:'QA team started',restarted:'QA team restarted with the new focus',resumed:'QA team resumed',running:'QA team is already running'}[r.result]
-          return [title+' · '+r.model+' · '+r.focus,title+'.\nFocus: '+r.focus+'\nModel: '+r.model+'\nIt works in the background while OpenCode Desktop is open, with no limit on model calls. /qa-status shows progress. /qa-stop ends it.']
+          return [title+' in '+project+' · '+r.model+' · '+r.focus,title+' in the project '+project+' ('+dir+').\nFocus: '+r.focus+'\nModel: '+r.model+'\nIt works in the background while OpenCode Desktop is open, with no limit on model calls. Its progress appears live in this chat. /qa-status shows progress. /qa-stop ends it.']
         }
         if(!focus)return begin()
         const model=await known(sessionID)

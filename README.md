@@ -41,14 +41,14 @@ printf 'Open this directory in OpenCode Desktop\n%s\n' "$PWD"
 1. Open that directory in Desktop, choose a model with image input and send **`/qa-live`** followed by what the team should focus on.
    > /qa-live Reproduce one reported defect per round. Start with the price of three prints. Then check Reset after invalid input and the delivery fee. Once the workflows pass, improve mobile layout, duplicate pricing logic and startup work.
 2. The whole team starts at once with the model of that session. If OpenCode has not stored a model for the session yet, the command uses the one in Desktop's model picker, or asks you in the chat. To use another model, change it in the session and run `/qa-live` again.
-3. Continue with other work. The team runs in the background while Desktop is open.
+3. The team's work appears live in that chat, one block per round: who is working, what they decided, test results and the outcome. The stream itself makes no model calls, and you can keep chatting. OpenCode adds finished blocks to the chat's context with your next message. If a block ends while the chat's model is answering, it may add a short reply about it.
 4. Send **`/qa-status`** for progress. For the pricing bug, three prints should change from €24 to €36 while one print stays €12. The team can accept a fix, reject it, or add coverage without changing code.
 5. Send **`/qa-stop`** to end the run.
 
 | Command | Purpose |
 | --- | --- |
 | `/qa-live <focus>` | Start the team. If it already runs, restart it with the new focus. Verified fixes are kept. |
-| `/qa-live` | Resume a paused run. |
+| `/qa-live` | Resume a paused run, or show a running team in the current chat. |
 | `/qa-status` | Show the current task, fixes and unresolved tasks. |
 | `/qa-stop` | Stop the team in this project. |
 

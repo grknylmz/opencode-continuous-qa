@@ -136,6 +136,9 @@ console.log(JSON.stringify({type:'text',sessionID:'s',part:{text:JSON.stringify(
     assert.ok(calls.every(c=>c.focus==='numbers must be right'&&c.told&&c.model==='p/m#high'))
     const gaps=calls.slice(1).map((c,i)=>c.at-calls[i].at)
     assert.ok(Math.max(...gaps)<20000,'no wait between rounds')
+    const feed=fs.readFileSync(root+'/feed.jsonl','utf8').trim().split('\n').map(x=>JSON.parse(x))
+    assert.ok(['Coordinator','Designer','Tester','Fixer','Verifier','Team'].every(w=>feed.some(e=>e.who===w)),'every agent reports')
+    assert.ok(feed.some(e=>e.end&&/^Fixed and verified/.test(e.text)));assert.ok(feed.some(e=>e.end&&/^Merged/.test(e.text)))
     // Nothing renews the claim once Desktop is closed.
     const closed=Date.now()
     await Promise.race([new Promise(r=>worker.on('close',r)),wait(25000)])

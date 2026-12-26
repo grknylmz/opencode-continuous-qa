@@ -16,6 +16,7 @@ config="$HOME/.config/opencode/opencode.json"
 base="$HOME/.local/share/continuous-qa"
 ./install.sh
 test -x "$HOME/.local/bin/oc-qa"
+test -x "$base/plugin/qa-team"
 test -f "$base/actors/.opencode/agents/qa-fixer.md"
 node --input-type=module - "$base/plugin" <<'JS'
 import assert from 'node:assert/strict'

@@ -1,4 +1,5 @@
 import {event} from './recovery.mjs'
+import {createFeed,fromNote,fromReply,outcome} from './feed.mjs'
 import {engineer,recheck,retire} from './engineering.mjs'
 import {openDelivery,supported} from './delivery.mjs'
 import {createPool} from './pool.mjs'
@@ -32,9 +33,14 @@ function clearWork(){
     if(['base','candidate','trial','inspect','replay','suite','merged'].includes(name)||name.startsWith('scratch-')||name.endsWith('.input.txt'))fs.rmSync(run+'/'+name,{recursive:true,force:true})
   }
 }
+const feed=createFeed(root)
+// Progress for people never interrupts the work.
+const tell=(who,text,extra)=>{try{feed(who,text,{round:state.round,...extra})}catch(e){console.error('feed',e.message)}}
 function note(phase,detail,extra={}){
   state={...state,phase,detail,run,updated:new Date().toISOString(),...extra}
   save(root+'/status.json',state)
+  const line=fromNote(phase,String(detail??''))
+  if(line)tell(...line)
 }
 function track(child){
   children.add(child)
@@ -132,6 +138,8 @@ async function requestModel(role,task,input,image){
   let obj
   try{obj=JSON.parse(text.slice(start,end+1))}catch{throw Error('Invalid JSON from '+role)}
   save(run+'/'+n+'-'+role+'.json',obj)
+  const line=fromReply(role,obj)
+  if(line)tell(...line)
   return obj
 }
 function processFor(folder,argv){
@@ -177,6 +185,7 @@ async function deliver(delivery,env){
     const fingerprint=print(shot(delivery.tree,null))
     settle({lastRun:run,checked:fingerprint,suite:state.suite})
     note(phase,detail,{commit:delivery.head()})
+    tell('Team','Committed the fix to '+delivery.store().branch)
   }
   const inspectTree=async()=>{
     const merged=run+'/merged'
@@ -265,7 +274,7 @@ async function cycle(){
     const execute=(cwd,args)=>output(restricted(cwd,args))
     const current=()=>!ending&&control().epoch===epoch
     const viewer=()=>Date.now()-(control().viewer||0)<12000
-    const env={root,dir:origin,profile,base,files,fingerprint,run,browser,note,ask,existing,onCopy,processFor,execute,live:!once&&web,current,viewer,pool,carry:!!delivery}
+    const env={root,dir:origin,profile,base,files,fingerprint,run,browser,note,tell,ask,existing,onCopy,processFor,execute,live:!once&&web,current,viewer,pool,carry:!!delivery}
     let failure
     try{await engineer(env)}catch(e){failure=e;if(ending||e.provider||!current())throw e;note('Blocked',e.message)}
     if(delivery)await deliver(delivery,env)
@@ -397,7 +406,7 @@ async function cycle(){
   record('blocked')
   throw Error('No verified change after two attempts. '+String(previous).slice(0,300))
 }
-let idle=0
+let idle=0,outage=''
 try{
   do{
     const before=calls
@@ -418,6 +427,10 @@ try{
     // failing or a round could not do anything, to avoid a busy loop.
     idle=provider||calls===before||['Covered','Skipped'].includes(state.phase)?idle+1:0
     const pause=provider||calls===before?Math.min(300,5*2**Math.min(idle-1,6)):idle>2?Math.min(300,5*2**Math.min(idle-3,6)):0
+    // A long outage is reported once, not on every attempt.
+    const failure=provider?state.detail.replace(/\d+/g,'#'):''
+    if(!failure||failure!==outage)tell('Result',outcome(state,pause),{end:true,max:600})
+    outage=failure
     if(pause){
       const until=Date.now()+pause*1000
       note(state.phase,state.detail,{nextRun:new Date(until).toISOString()})

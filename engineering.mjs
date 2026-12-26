@@ -28,7 +28,7 @@ export async function engineer(env){
   }
 }
 async function engineeringRound(env,state){
-  const {root,dir,run,profile,base,files,fingerprint,browser,ask,note,existing,live,current,carry=false,pool}=env
+  const {root,dir,run,profile,base,files,fingerprint,browser,ask,note,tell=()=>{},existing,live,current,carry=false,pool}=env
   let area={directories:profile.scope||[]},route
   const lab=laboratory({...env,scope:()=>area.directories}),{verify}=lab
   const measure=(src,label)=>lab.measure(src,label,route)
@@ -169,6 +169,7 @@ async function engineeringRound(env,state){
         }
         note('Reproduce',tests[0].title,{testCount:tests.length})
         first=await play(candidate,tests[0],'before',live)
+        tell('Tester',first.ok?'Works as expected':'Fails'+(first.at!=null?' at step '+(first.at+1)+(tests[0].steps?.[first.at]?' ('+tests[0].steps[first.at].op+' '+tests[0].steps[first.at].selector+')':''):''))
         if(first.ok===false&&browser&&!reuse){
           note('Triage','Deciding whether the failure is a product defect or a wrong test')
           const verdict=await ask('verifier','Return {"defect":true,"reason":"..."}. A generated test failed on the current product. Decide whether the product behaves wrongly for a user, judged by documentation, source code and the screenshot. Set defect false if the test expects undocumented behavior, exact incidental wording, uses a wrong selector or value, does not wait for an intermediate step, or depends on something the local test environment lacks. When unsure, set defect false.',{plan:task,test:tests[0],result:first,sources},run+'/before.png')
@@ -256,6 +257,7 @@ async function engineeringRound(env,state){
         const passed=await checkSuite(trial)
         fs.rmSync(candidate,{recursive:true});fs.renameSync(trial,candidate)
         accepted.push(...fix.edits)
+        tell('Tester','The change works. '+checks.length+' checks pass'+(passed.status==='passed'?', project tests too':''))
         actions.push({role,status:'passed',summary:typeof fix.summary==='string'?fix.summary.replace(/\s+/g,' ').trim().slice(0,72):undefined,reason:fix.cause,removed,gains,suite:passed,checks:checks.length,before:measured.metrics,after:next.metrics})
         results.push({label:role+(suiteOnly?' · project tests':' · '+checks.length+' cases'),ok:true})
         measured=next;suite=passed
@@ -271,6 +273,7 @@ async function engineeringRound(env,state){
         }
         previous={rejected:fix.edits,reason:e.message,failedStep:e.step,page:e.page}
         actions.push({role,status:'rejected',reason:e.message})
+        tell('Tester','The change was rejected. '+e.message)
         if(!attempt)note('Revising',role+' · '+e.message)
       }finally{fs.rmSync(trial,{force:true,recursive:true})}
     }

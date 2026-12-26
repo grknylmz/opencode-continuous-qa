@@ -64,7 +64,7 @@ function run(){
   const stage=fs.mkdtempSync(base+'/install-'), next=stage+'/plugin'
   try{
     mkdir(next)
-    const runtime=['dashboard','delivery','engineering','lab','metrics','planning','pool','proof','qa','recovery','replay','state','team','web','worker','workspace']
+    const runtime=['dashboard','delivery','engineering','feed','lab','metrics','planning','pool','proof','qa','recovery','replay','state','team','web','worker','workspace']
     for(const f of [...runtime.map(f=>f+'.mjs'),'gui','README.md','LICENSE','server.ts','dashboard.html','package.json','package-lock.json']){
       fs.cpSync(f,next+'/'+f,{recursive:true})
     }
@@ -73,6 +73,10 @@ function run(){
     run(next+'/node_modules/.bin/playwright',['install','chromium','--only-shell'])
     replace(next+'/runtime.json',JSON.stringify({cli:path.resolve(process.argv[2]),node:process.execPath}))
     fs.chmodSync(next+'/qa.mjs',0o700)
+    // Started from chats, where PATH may not contain Node.
+    const sh=s=>"'"+s.replaceAll("'","'\\''")+"'"
+    replace(next+'/qa-team','#!/bin/sh\nexec '+sh(process.execPath)+' '+sh(command)+' watch "$1"\n')
+    fs.chmodSync(next+'/qa-team',0o700)
     mkdir(path.dirname(link))
     mkdir(agents)
     for(const name of fs.readdirSync('agents').filter(n=>/^qa-[a-z]+\.md$/.test(n)))replace(agents+'/'+name,read('agents/'+name))

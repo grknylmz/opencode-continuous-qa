@@ -2,6 +2,7 @@
 import {execFileSync} from 'node:child_process'
 import {read,engine} from './state.mjs'
 const [action='status',model,...words]=process.argv.slice(2),focus=words.join(' ')||undefined
+if(action==='watch'){await (await import('./feed.mjs')).watch(model);process.exit(0)}
 if(action==="replay"){await (await import("./replay.mjs")).replayPatch(process.cwd(),model);process.exit(0)}
 if(!['sprint','once','status','pause','stop','resume','start','team','finish','dashboard'].includes(action))throw Error('Use sprint, once, team or start with provider/model and a focus, or dashboard, finish, pause, resume, stop, replay, status')
 const run=(action)=>{
