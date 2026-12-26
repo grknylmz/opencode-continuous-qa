@@ -28,7 +28,8 @@ const $=id=>document.getElementById(id),frame=document.querySelector('iframe')
 const write=(k,v)=>$(k).textContent=v||''
 const key=location.hash.slice(1)
 // Live tests use the same page size as the independent Chromium run.
-const fit=()=>{const w=$('stage').clientWidth;if(!w)return;frame.style.transform='scale('+w/1100+')';$('stage').style.height=Math.round(760*w/1100)+'px'}
+let size={width:1100,height:760}
+const fit=()=>{const w=$('stage').clientWidth;if(!w)return;const k=Math.min(1,w/size.width);frame.style.width=size.width+'px';frame.style.height=size.height+'px';frame.style.transform='scale('+k+')';frame.style.marginLeft=Math.max(0,(w-size.width*k)/2)+'px';$('stage').style.height=Math.round(size.height*k)+'px'}
 new ResizeObserver(fit).observe($('stage').parentElement);fit()
 let initialized=false,current='',last='',busy=false
 async function update(action='pulse'){
@@ -61,7 +62,7 @@ async function update(action='pulse'){
   write('suite',s.suite?'Project suite · '+s.suite.status:'')
   write('next',s.next||'Discover the project');write('visual',[s.visual?.observed,...(Array.isArray(s.visual?.issues)?s.visual.issues:[])].filter(Boolean).join(' · '));write('path',s.run||s.root)
   write('status',s.other?'Another window owns this run':s.request?.ready?(s.mode==='team'&&!s.requireFocus?'Desktop replay received · Comparing assertions':'Keep the test visible for verification'):'Live browser · Screenshots from independent Chromium replay')
-  if(s.request&&s.request.id!==current){current=s.request.id;frame.removeAttribute('srcdoc');frame.src=s.request.url}
+  if(s.request&&s.request.id!==current){current=s.request.id;size={width:s.request.width||1100,height:s.request.height||760};fit();frame.removeAttribute('srcdoc');frame.src=s.request.url}
   const folder=s.patch?s.run:s.teamRun
   $('stage').hidden=!!folder&&!s.request&&!current;fit()
   $('review').hidden=!folder

@@ -39,7 +39,7 @@ export default plugin.defineWindow(ctx=>{
           tab=await browser.OpenAsync({url:req.url,sessionId:sess.id,pane:"side",background:true})
           request=req.id
           // Match the independent Chromium run where the app permits it.
-          try{await tab?.DevtoolsAsync("Emulation.setDeviceMetricsOverride",{width:1100,height:760,deviceScaleFactor:0,mobile:false})}catch{}
+          try{await tab?.DevtoolsAsync("Emulation.setDeviceMetricsOverride",{width:req.width||1100,height:req.height||760,deviceScaleFactor:0,mobile:false})}catch{}
         }
         if(req.ready&&tab&&(!state.requireFocus||browser.Focused()?.Id===tab.Id)&&!tab.Loading()){
           try{

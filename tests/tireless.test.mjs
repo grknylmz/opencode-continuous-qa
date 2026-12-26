@@ -62,6 +62,9 @@ test('a signed-in test follows links, reloads and unique records, in Chromium an
   assert.equal(a.checks[1].actual,'QA {unique}')
   const missing={title:'missing',steps:[{op:'goto',selector:'html',value:'/missing'},{op:'text',selector:'h1',value:'Not found'}]}
   assert.equal((await run(missing)).ok,true);assert.equal((await staged(missing)).ok,true)
+  const back=validate({title:'back',viewport:'phone',steps:[{op:'goto',value:'/list'},{op:'url',value:'/list'},{op:'back'},{op:'visible',selector:'form'},{op:'fits',selector:'form'}]})
+  assert.equal((await run(back)).ok,true);assert.equal((await staged(back)).ok,true)
+  assert.throws(()=>validate({...back,viewport:'tv'}),/viewport/)
   const x=await run(bad),y=await staged(bad)
   assert.deepEqual([x.ok,x.at,y.ok,y.at],[false,0,false,0])
   assert.throws(()=>validate({title:'x',steps:[{op:'goto',value:'//evil.example'},{op:'visible',selector:'body'}]}),/local path/)

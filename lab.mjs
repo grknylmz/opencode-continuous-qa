@@ -22,7 +22,7 @@ export function validateCase(test,web){
   }
   if(typeof test.input!=='string'||test.input.startsWith('-')||test.input.length>300||typeof test.expected!=='string'||!Number.isInteger(test.exit))throw Error('Invalid CLI test')
 }
-export const caseKey=t=>JSON.stringify(t.steps?[...(t.route?[['route',t.route]]:[]),...t.steps.map(s=>[s.op,s.selector,s.value])]:[t.input])
+export const caseKey=t=>JSON.stringify(t.steps?[...(t.route?[['route',t.route]]:[]),...(t.viewport==='phone'?[['viewport','phone']]:[]),...t.steps.map(s=>[s.op,s.selector,s.value])]:[t.input])
 export function combine(prior,primary,adjacent,web){
   for(const test of [...prior,primary,adjacent])validateCase(test,web)
   if(caseKey(primary)===caseKey(adjacent))throw Error('Duplicate control')
@@ -80,12 +80,12 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     }
     const image=run+'/'+label+'.png'
     const result=await serve(src,null,h=>chromiumRun(browser,route?{...h,url:h.origin+route}:h,test,image))
-    if(result.invalid)throw Object.assign(Error(result.invalid),{page:result.page})
+    if(result.invalid)throw Object.assign(Error(result.invalid),{page:result.page,step:{index:result.at,...test.steps[result.at]}})
     if(live&&viewer()){
       let other
       for(let i=0;i<2;i++){
         // A closed or hidden tab must not stop the round. Chromium already has a result.
-        try{other=await serve(src,test,h=>desktopRun(root,h,run+'/'+label+'-desktop.png',note,{patient:profile.requireFocus===true,limit:Math.max(66000,test.steps.length*(h.limit+2000))}))}
+        try{other=await serve(src,test,h=>desktopRun(root,h,run+'/'+label+'-desktop.png',note,{patient:profile.requireFocus===true,viewport:test.viewport,limit:Math.max(66000,test.steps.length*(h.limit+2000))}))}
         catch(e){
           if(!/^Desktop (did not complete|capture)|^Missing Desktop/.test(e.message))throw e
           note('Running','The Desktop tab did not answer. Continuing with the independent Chromium result.',{channel:'Chromium · Desktop tab unavailable'})
@@ -117,7 +117,7 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
         r.mobile=true
       }
       checks.push({title:t.title,...r})
-      if(!r.ok||r.errors)throw Error('Regression in '+t.title+' '+JSON.stringify(r).slice(0,350))
+      if(!r.ok||r.errors)throw Object.assign(Error('Regression in '+t.title+' '+JSON.stringify({...r,page:undefined}).slice(0,700)),{page:r.page,step:t.steps?.[r.at]})
     }
     return checks
   }

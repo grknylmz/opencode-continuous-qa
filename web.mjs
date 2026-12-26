@@ -6,16 +6,17 @@ import {randomUUID} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import {read,save} from './state.mjs'
 const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',webp:'image/webp',woff2:'font/woff2'}
-const actions=['fill','click','select','check','uncheck','enter','goto']
+const actions=['fill','click','select','check','uncheck','enter','goto','back']
 const assertions=['text','value','visible','hidden','checked','unchecked','enabled','disabled','contains','fits','url']
 export function validate(t){
   if(Array.isArray(t?.steps))for(const s of t.steps){
     if(['assertion','assert'].includes(s.op))s.op=s.type
     if(s.expected!==undefined&&s.value===undefined)s.value=String(s.expected)
-    if(['goto','url'].includes(s.op)&&s.selector===undefined)s.selector='html'
+    if(['goto','url','back'].includes(s.op)&&s.selector===undefined)s.selector='html'
   }
   if(!t||!Array.isArray(t.steps)||t.steps.length>24||!t.steps.some(s=>assertions.includes(s.op))||!t.title)throw Error('Missing assertions or test name')
   if(t.route!==undefined&&!local(t.route))throw Error('Test route must be a local path')
+  if(t.viewport!==undefined&&!Object.hasOwn(viewports,t.viewport))throw Error('Use viewport phone or desktop')
   for(const s of t.steps){
     if(!actions.concat(assertions).includes(s.op)||typeof s.selector!=='string'||!s.selector||s.selector.length>240||typeof (s.value??'')!=='string'||s.value?.length>500)throw Error('Invalid test step')
     if(['fill','select','text','value','contains','url','goto'].includes(s.op)&&typeof s.value!=='string')throw Error('Missing expected value')
@@ -24,6 +25,7 @@ export function validate(t){
   }
   return t
 }
+export const viewports={desktop:{width:1100,height:760},phone:{width:390,height:844}}
 export const local=p=>typeof p==='string'&&/^\/(?![\/\\])/.test(p)&&p.length<=400
 // Each execution gets its own token so tests can create distinct records on a
 // long-lived server. Results are masked so separate executions stay comparable.
@@ -110,9 +112,10 @@ async function stagedReplay({steps,from,checks,status,limit},run,endpoint){
   if(from>0&&steps[from-1].op==='goto'&&status>=500)return finish({ok:false,at:from-1})
   await new Promise(r=>setTimeout(r,300))
   for(let index=from;index<steps.length;index++){
-    const s=steps[index],action=['fill','click','select','check','uncheck','enter','goto'].includes(s.op)
+    const s=steps[index],action=['fill','click','select','check','uncheck','enter','goto','back'].includes(s.op)
     if(action)await post('/step',{from:index+1,checks})
     if(s.op==='goto'){location.assign(s.value);await halt()}
+    if(s.op==='back'){history.back();await new Promise(r=>setTimeout(r,900));if(leaving)await halt();continue}
     const r=await run({s,limit})
     if(leaving)await halt()
     if(!action)checks.push({index,op:s.op,selector:s.selector,ok:r.ok,actual:r.actual??''})
@@ -277,6 +280,7 @@ async function drive(page,h,test){
       await page.waitForTimeout(300)
       continue
     }
+    if(s.op==='back'){await page.goBack({timeout:120000}).catch(()=>{});await page.waitForTimeout(500);continue}
     const action=actions.includes(s.op)
     let r
     for(let n=0;!r;n++){
@@ -292,7 +296,7 @@ async function drive(page,h,test){
   }
   return {ok:true,checks}
 }
-export async function chromiumRun(browser,h,test,image,viewport={width:1100,height:760},inspect=false){
+export async function chromiumRun(browser,h,test,image,viewport=viewports[test?.viewport||'desktop'],inspect=false){
   const context=await browser.newContext({viewport,serviceWorkers:'block',acceptDownloads:false})
   const id=token()
   try{
@@ -311,10 +315,10 @@ export async function chromiumRun(browser,h,test,image,viewport={width:1100,heig
     return {...mask(result,id),errors,...(problems.length?{problems}:{})}
   }finally{await context.close()}
 }
-export async function desktopRun(root,h,image,note,{patient=true,limit=66000}={}){
+export async function desktopRun(root,h,image,note,{patient=true,limit=66000,viewport='desktop'}={}){
   const started=Date.now()
   const id=randomUUID()
-  const request={id,url:h.url,ready:false}
+  const request={id,url:h.url,ready:false,...viewports[viewport]}
   save(root+'/request.json',request)
   try{
     for(;;){

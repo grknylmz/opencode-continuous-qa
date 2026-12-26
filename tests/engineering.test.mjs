@@ -32,6 +32,8 @@ test('unmeasured wins, regressions and missing metrics fail closed',()=>{
   assert.deepEqual(run({benchmark:89},'performance'),['benchmark'])
   assert.throws(()=>run({unnamedControls:undefined},'ux'),/Missing/)
   assert.throws(()=>run({duplicateBodies:1},'ux'),/No measurable/)
+  assert.deepEqual(run({duplicateBodies:3},'fixer'),[],'a repair may add structure')
+  assert.throws(()=>run({unnamedControls:2},'fixer'),/Regression/)
 })
 test('frozen tests remain active across rounds, reject vacuous probes',()=>{
   const test=n=>({title:'name'+n,steps:[{op:'text',selector:'output',value:String(n)}]})

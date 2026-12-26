@@ -8,7 +8,7 @@ import {targets,guard} from './metrics.mjs'
 import {caseKey,combine,laboratory,restore,signature} from './lab.mjs'
 
 const proposal='Return {"summary":"imperative commit title under 65 characters that names the user-visible change","cause":"why, for the commit message. State only what changed and why, nothing about testing","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}]}. Only listed editable files. Only address your assigned lane. The sources are current. Ignore older problems in test titles if already resolved. Keep edits minimal. Never repeat identical find and replace. JSON escape newlines. No edits to tests, configuration or requirements. Return empty edits if unsupported. If the cause is in a file you cannot see, return {"need":["relative/path"]} with up to 6 listed paths instead.'
-const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 24 steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
+const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 24 steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. The operation back takes nothing and uses the browser Back button. An optional "viewport":"phone" on the test runs it at 390x844 pixels. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
 const lanes={
   fixer:'Repair the documented, reproduced failure. Check every later assertion too. The run stops at the first discrepancy. Supply the entire fix for this one behavior against the original source even on retry. Preserve the passing control.',
   architect:'Remove duplicate function logic, cycles or excessive branching as indicated by measurements. Preserve exports. For equivalent functions keep one implementation and let the other call it.',
@@ -33,7 +33,9 @@ async function engineeringRound(env,state){
   const lab=laboratory({...env,scope:()=>area.directories}),{verify}=lab
   const measure=(src,label)=>lab.measure(src,label,route)
   const play=(src,test,label,live)=>lab.play(src,test,label,live,route)
-  const read120=(src,focus,wanted)=>context(src,files,focus,{scope:area.directories,files:wanted,limit:large?110000:37000})
+  // Requested files must fit in full, or an agent keeps asking for them.
+  const sizes=(src,wanted=[])=>wanted.reduce((n,f)=>n+Math.min(120000,fs.statSync(src+'/'+f,{throwIfNoEntry:false})?.size||0),0)
+  const readSources=(src,focus,wanted)=>context(src,files,focus,{scope:area.directories,files:wanted,limit:large?Math.min(400000,Math.max(110000,sizes(src,wanted)+50000)):37000})
   let visual
   const file=root+'/team.json',last=read(file)
   const config=signature(profile)
@@ -99,7 +101,7 @@ async function engineeringRound(env,state){
     }
   }
   if(carry&&!known&&!suiteFailed){team.checked=fingerprint;team.suite=baselineSuite;save(file,{...team,round:round-1})}
-  let sources=read120(candidate,[profile.focus,...(large?[]:start.hints),team.history.at(-1)?.next].join(' '))
+  let sources=readSources(candidate,[profile.focus,...(large?[]:start.hints),team.history.at(-1)?.next].join(' '))
   const evidence={baselineSuite,suiteOnly,focus:profile.focus,sources,view,assessment:start,history:team.history,covered:team.tests.map(x=>x.title),explored:team.explored,unresolved:team.unresolved,visualIssues:team.visualIssues,routes:area.routes,lanes:area.lanes}
   note('Coordinator','Choosing the next product requirement and technical priorities',{before:start.metrics,suite:baselineSuite})
   const plan=await planWork(root,team,evidence,ask)
@@ -118,7 +120,7 @@ async function engineeringRound(env,state){
       route=undefined
     }
   }
-  if(large)sources=read120(candidate,[plan.journey,profile.focus].join(' '),plan.files)
+  if(large)sources=readSources(candidate,[plan.journey,profile.focus].join(' '),plan.files)
   let roles=[...new Set([...(Array.isArray(plan.priority)?plan.priority:[]),'architect','ux','performance'])].filter(r=>['architect','ux','performance'].includes(r)&&targets(r,start.metrics).length)
   if(plan.lane)roles=roles.filter(r=>r===plan.lane)
   else if(large)roles=[]
@@ -207,7 +209,7 @@ async function engineeringRound(env,state){
     note(role[0].toUpperCase()+role.slice(1),lanes[role],{after:measured.metrics})
     let relevant,allowed
     const gather=()=>{
-      relevant=read120(candidate,[plan.journey,...measured.hints,profile.focus].join(' '),wanted)
+      relevant=readSources(candidate,[plan.journey,...measured.hints,profile.focus].join(' '),wanted)
       const scope=role==='fixer'&&!suiteFailed&&!large?wanted:[]
       allowed=Object.keys(relevant.excerpt).filter(f=>editable(f)&&(!scope.length||scope.includes(f)))
     }
@@ -218,15 +220,17 @@ async function engineeringRound(env,state){
     for(let attempt=0;attempt<(large?3:2)||combined;attempt++){
       const fix=combined||await ask(role,lanes[role]+' Work on this task alone. Every changed region must be necessary to pass the primary test or directly improve a measured target. Separate independent concerns. '+proposal,{...input,previous},role==='ux'?run+'/before-mobile.png':role==='fixer'&&browser?run+'/before.png':undefined)
       combined=undefined
-      if(Array.isArray(fix.need)&&!fix.edits?.length&&requests<3){
+      if(Array.isArray(fix.need)&&!fix.edits?.length&&requests<5){
         requests++;attempt--
         wanted=[...new Set([...wanted,...fix.need.filter(f=>typeof f==='string'&&Object.hasOwn(files,f))])].slice(-14)
         gather();Object.assign(input,{sources:relevant,editable:allowed})
+        const missing=fix.need.filter(f=>!Object.hasOwn(relevant.excerpt,f))
+        input.request=(missing.length?'Not available: '+missing.join(', ')+'. ':'')+(requests<5?(5-requests)+' more file requests possible.':'No more file requests. Return edits now.')
         note(role[0].toUpperCase()+role.slice(1),'Reading '+fix.need.slice(0,6).join(', '))
         continue
       }
       if(Array.isArray(fix.edits))fix.edits=fix.edits.filter(e=>e?.find!==e?.replace)
-      if(!fix.edits?.length){actions.push({role,status:'skipped',reason:fix.cause});break}
+      if(!fix.edits?.length){actions.push({role,status:'skipped',reason:fix.cause||(fix.need?'Asked for more files than one attempt allows':'No supported change proposed')});break}
       try{
         if(fix.edits.some(e=>!allowed.includes(e.file)))throw Error('Out of scope. Use only '+allowed.join(', '))
         fs.cpSync(candidate,trial,{recursive:true})
@@ -238,7 +242,7 @@ async function engineeringRound(env,state){
           next=await measure(trial,'trial-'+role)
           if(next.controls<measured.controls)throw Error('Visible mobile control count decreased')
           gains=guard(measured.metrics,next.metrics,role)
-          guard(start.metrics,next.metrics)
+          guard(start.metrics,next.metrics,role==='fixer'?role:undefined)
           evidenceOfChange=await prove({role,run,parent:candidate,trial,edits:fix.edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior:measured.metrics,next:next.metrics,gains,trim:removed.length<10})
           if(!evidenceOfChange.removed)break
           removed.push(evidenceOfChange.removed)
@@ -265,7 +269,7 @@ async function engineeringRound(env,state){
             note('Revising','Testing complementary corrections together on a fresh copy')
           }
         }
-        previous={rejected:fix.edits,reason:e.message}
+        previous={rejected:fix.edits,reason:e.message,failedStep:e.step,page:e.page}
         actions.push({role,status:'rejected',reason:e.message})
         if(!attempt)note('Revising',role+' · '+e.message)
       }finally{fs.rmSync(trial,{force:true,recursive:true})}
@@ -299,8 +303,8 @@ async function engineeringRound(env,state){
   const finalChecks=await verify(candidate,tests,'after-1',live)
   await verify(candidate,tests,'after-2')
   const finalMetrics=await measure(candidate,'after')
-  if(team.initial&&!carry)guard(team.initial,finalMetrics.metrics)
-  guard(start.metrics,finalMetrics.metrics)
+  if(team.initial&&!carry)guard(team.initial,finalMetrics.metrics,'fixer')
+  guard(start.metrics,finalMetrics.metrics,roles[0]==='fixer'?'fixer':undefined)
   guard(measured.metrics,finalMetrics.metrics)
   for(const a of actions.filter(x=>x.status==='passed'))guard(start.metrics,finalMetrics.metrics,a.role)
   suite=await checkSuite(candidate)
