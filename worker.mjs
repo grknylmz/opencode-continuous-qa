@@ -160,12 +160,16 @@ async function onCopy(source,label,fn){
 async function existing(source){
   if(!profile.test)return {status:'not configured'}
   const suites=Array.isArray(profile.test[0])?profile.test:[profile.test]
+  tell('Tester','Running the project\'s own tests')
+  const began=Date.now(),took=()=>Math.round((Date.now()-began)/1000)+' s'
   const check=async folder=>{
     for(const argv of suites){
       const result=await output(restricted(folder,argv),(profile.testSeconds||(pool?1200:90))*1000)
       if(result.code===null)throw Error('Project test process crashed')
+      if(result.code!==0)tell('Tester','Project tests fail after '+took()+' ('+argv.filter(a=>!a.startsWith('-')).slice(-2).join(' ')+')')
       if(result.code!==0)return {status:'failed',exit:result.code,...(engineering?{diagnostic:diagnostic(result.stdout+'\n'+result.stderr)}:{})}
     }
+    tell('Tester','Project tests pass ('+took()+')')
     return {status:'passed',exit:0}
   }
   return pool?check(await pool.workspace('suite',source)):onCopy(source,'suite',check)
@@ -260,7 +264,7 @@ async function cycle(){
   discover(dir,base,profile)
   const web=!profile.command&&(!!profile.serve||!!files['index.html']||!!profile.route)
   const native=!web&&profile.command
-  if(web&&profile.serve&&profile.reuse&&!pool)pool=createPool({root,dir,profile:()=>profile,track})
+  if(web&&profile.serve&&profile.reuse&&!pool)pool=createPool({root,dir,profile:()=>profile,track,tell})
   if(!web&&!native&&!(engineering&&profile.test)){
     if(profile.test){
       const res=await existing(base)
@@ -407,6 +411,8 @@ async function cycle(){
   throw Error('No verified change after two attempts. '+String(previous).slice(0,300))
 }
 let idle=0,outage=''
+tell('Team','Starting. Focus: '+(profile.focus||'none'))
+tell('Team','Preparing a private copy of the project. A large project needs a minute or two before the first test.')
 try{
   do{
     const before=calls

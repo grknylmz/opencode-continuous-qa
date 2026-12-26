@@ -8,7 +8,7 @@ import {freePort,ready} from './web.mjs'
 
 // Keeps a few sandboxed copies of the project warm across rounds. Starting a
 // large application for every check would take longer than the checks.
-export function createPool({root,dir,profile,track=c=>c}){
+export function createPool({root,dir,profile,track=c=>c,tell=()=>{}}){
   const home=root+'/slots',pids=home+'/servers.json',slots=new Map()
   const lockfile=()=>['package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lock'].map(f=>dir+'/'+f).filter(f=>fs.existsSync(f)).map(f=>hash(fs.readFileSync(f))).join()
   function reap(){
@@ -39,6 +39,7 @@ export function createPool({root,dir,profile,track=c=>c}){
       if(saved.lock!==lock||!fs.existsSync(cwd)){
         fs.rmSync(cwd,{recursive:true,force:true});fs.mkdirSync(cwd,{recursive:true})
         saved={lock,files:{}}
+        tell('Team','Copying dependencies into the sandbox')
         await dependencies(dir,cwd,profile())
       }
       slots.set(name,{name,cwd,mark,lock,files:saved.files||{}})
@@ -66,6 +67,8 @@ export function createPool({root,dir,profile,track=c=>c}){
   }
   async function start(s){
     stop(s)
+    const began=Date.now()
+    tell('Team','Starting the app ('+(s.name==='stable'?'current version':'version with changes')+')')
     const p=profile(),ports={port:await freePort(),port2:await freePort(),port3:await freePort()}
     const fill=x=>x.replace(/\{(port[23]?)\}/g,(_,k)=>ports[k])
     const env=Object.fromEntries(Object.entries(p.env||{}).map(([k,v])=>[k,fill(String(v))]))
@@ -88,6 +91,7 @@ export function createPool({root,dir,profile,track=c=>c}){
     const origin='http://127.0.0.1:'+ports.port
     try{await ready(origin,p,child,p.startSeconds||300)}catch(e){stop(s);throw e}
     s.origin=origin;s.child=child
+    tell('Team','The app is running ('+Math.round((Date.now()-began)/1000)+' s)')
   }
   return {
     async backend(name,src){

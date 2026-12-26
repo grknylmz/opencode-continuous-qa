@@ -20,8 +20,12 @@ test('a chat shows one block per round, never repeats lines and follows the newe
   assert.equal(due(root),'ses_a','the next round is waiting')
   out='';const live=watch(id,s=>out+=s,{poll:20})
   setTimeout(()=>say('Tester','later line',{round:3}),60);setTimeout(()=>save(root+'/control.json',{mode:'stopped',beat:Date.now()}),200)
-  await live;assert.match(out,/round 3[\s\S]*Next[\s\S]*later line[\s\S]*Team stopped/)
+  await live;assert.match(out,/round 3[\s\S]*Next[\s\S]*later line[\s\S]*Stopped/)
   save(root+'/control.json',{mode:'team',beat:Date.now()})
+  say('Fixer','Working on a change',{round:4})
+  out='';await watch(id,s=>out+=s,{poll:20,alive:60,block:200})
+  assert.match(out,/round 4[\s\S]*Fixer +still working/);assert.equal(due(root),'ses_a','a busy round goes on in the next block')
+  out='';await watch(id,s=>out+=s,{poll:20,alive:60,block:100});assert.match(out,/Fixer +still working/);assert.doesNotMatch(out,/round/)
   out='';const old=watch(id,s=>out+=s,{poll:20});setTimeout(()=>attach(root,'ses_b'),60);await old
   assert.equal(read(root+'/chat.json').session,'ses_b')
   await assert.rejects(watch('../../x'),/Unknown project/)

@@ -77,32 +77,37 @@ export function attach(root,session){
 }
 export function due(root){
   const chat=read(root+'/chat.json'),s=read(root+'/stream.json')
-  if(!chat.session||Date.now()-(s.beat||0)<5000||!entries(root,s.cursor||0).length)return
+  // An unfinished round continues in the next block even while an agent is busy.
+  if(!chat.session||Date.now()-(s.beat||0)<5000||!s.open&&!entries(root,s.cursor||0).length)return
   return chat.session
 }
 const quote=s=>/^[\w@%+=:,./-]+$/.test(s)?s:"'"+s.replaceAll("'","'\\''")+"'"
 export const watchCommand=root=>quote(engine+'/qa-team')+' '+path.basename(root).slice(0,8)
-export async function watch(id,out=s=>process.stdout.write(s),{limit=540000,poll=300}={}){
+// A block closes regularly, so its text shows even where only finished blocks
+// are rendered. `block` is the shortest time a block stays open.
+export async function watch(id,out=s=>process.stdout.write(s),{block=40000,alive=20000,poll=300}={}){
   const base=dataRoot+'/projects',name=fs.existsSync(base)&&fs.readdirSync(base).find(x=>/^[0-9a-f]{6,20}$/.test(id||'')&&x.startsWith(id))
   if(!name)throw Error('Unknown project')
   const root=base+'/'+name,chat=JSON.stringify(read(root+'/chat.json')),started=Date.now(),project=path.basename(read(root+'/profile.json').directory||'')
-  let cursor=read(root+'/stream.json').cursor||0,round,printed=false
+  const first=read(root+'/stream.json')
+  let {cursor=0,round,who='Team',since=Date.now()}=first,printed=false,shown=Date.now()
+  const keep=x=>save(root+'/stream.json',{cursor,round,who,since,...x})
+  const line=(at,name,text)=>{out(new Date(at).toTimeString().slice(0,8)+'  '+name.padEnd(12)+text+'\n');printed=true;shown=Date.now()}
   for(;;){
     // Another chat took over.
     if(JSON.stringify(read(root+'/chat.json'))!==chat)return
     for(const e of entries(root,cursor)){
-      if(!printed||e.round&&round&&e.round!==round)out('QA team · '+project+(e.round?' · round '+e.round:'')+'\n')
-      printed=true;round=e.round||round;cursor=e.seq
-      out(new Date(e.at).toTimeString().slice(0,8)+'  '+(e.end?'Result':e.who).padEnd(12)+e.text+'\n')
-      if(e.end){save(root+'/stream.json',{cursor});return}
+      if(!printed&&!round||e.round&&e.round!==round)out('QA team · '+project+(e.round?' · round '+e.round:'')+'\n')
+      round=e.round||round||0;cursor=e.seq;who=e.who;since=e.at
+      line(e.at,e.end?'Result':e.who,e.text)
+      if(e.end){round=undefined;keep({open:false});return}
     }
-    save(root+'/stream.json',{cursor,beat:Date.now(),pid:process.pid})
+    keep({open:true,beat:Date.now(),pid:process.pid})
     const ctl=read(root+'/control.json')
-    const over=!['team','desktop'].includes(ctl.mode)?'Team '+(ctl.mode==='paused'?'paused':'stopped'):Date.now()-ctl.beat>20000?'Waiting for OpenCode Desktop':Date.now()-started>limit?'Continues in the next block':''
-    if(over){
-      if(printed||over.startsWith('Team'))out('          '+over+'\n')
-      save(root+'/stream.json',{cursor});return
-    }
+    if(!['team','desktop'].includes(ctl.mode)){line(Date.now(),'Team',ctl.mode==='paused'?'Paused':'Stopped');keep({open:false});return}
+    if(Date.now()-ctl.beat>20000){line(Date.now(),'Team','Waiting for OpenCode Desktop');keep({open:false});return}
+    if(Date.now()-shown>=alive)line(Date.now(),who,'still working ('+Math.round((Date.now()-since)/1000)+' s)')
+    if(printed&&Date.now()-started>=block){keep({open:true});return}
     await wait(poll)
   }
 }
