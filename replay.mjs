@@ -66,7 +66,9 @@ export async function replayPatch(dir,folder){
       const processFor=(folder,args)=>{const c=child(folder,args);c.stdout.resume();return c}
       const execute=async(cwd,argv)=>{const {out,exit}=await run(cwd,argv);return {stdout:out,code:exit}}
       if(p.serve&&p.reuse)pool=createPool({root:work,dir,profile:()=>p,track:c=>{c.stop=()=>{try{process.kill(-c.pid,'SIGKILL')}catch{}};return c}})
-      const lab=laboratory({run:work,root,profile:p,files,browser,onCopy,processFor,execute,pool,scope:()=>p.scope||read(root+'/team.json').scope?.directories||[]})
+      // Before a feature exists, its missing controls are the expected failure.
+      let unbuilt=false
+      const lab=laboratory({run:work,root,profile:p,files,browser,onCopy,processFor,execute,pool,building:()=>unbuilt,scope:()=>p.scope||read(root+'/team.json').scope?.directories||[]})
       let parent=base
       if(report.proofHash){
         const proof=read(source+'/proof.json')
@@ -82,12 +84,15 @@ export async function replayPatch(dir,folder){
       const after=await lab.measure(target,'patched')
       const feature=read(source+'/proof.json',[])[0]?.feature?'feature':undefined
       guard(before.metrics,after.metrics,feature)
-      guard(report.after,after.metrics)
+      // The start page of a new server can differ from the long-running one of the original round.
+      if(!pool)guard(report.after,after.metrics)
       const gains=[]
       for(const action of report.actions.filter(a=>a.status==='passed')){
         if(action.role==='builder'){
           if(report.proofHash||!report.carried){
+            unbuilt=feature!==undefined
             const ok=report.suiteFailed?await onCopy(parent,'suite',async cwd=>(await suite(cwd))):(await lab.play(parent,tests[0],'before')).ok
+            unbuilt=false
             if(ok)throw Error('Reported failure did not reproduce')
           }
         }else gains.push(...guard(previous.metrics,after.metrics,action.role))
