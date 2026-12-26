@@ -38,7 +38,9 @@ export function combine(prior,primary,adjacent,web){
 const volatile=['blockingScripts','replacementWrites','scriptBytes']
 // Addresses and surrounding text can contain record IDs and times on a warm server.
 const outcomes=(r,warm)=>JSON.stringify((r.checks||[]).map(c=>warm&&['url','contains'].includes(c.op)?[c.index,c.ok]:c))
-export function laboratory({run,root,profile,files,browser,onCopy,processFor,execute,note,pool,viewer=()=>true,scope=()=>[]}){
+export function laboratory({run,root,profile,files,browser,onCopy,processFor,execute,note,pool,viewer=()=>true,scope=()=>[],building=()=>false,step=()=>{}}){
+  // Before a feature exists, its missing controls are the expected failure.
+  const missing=r=>r?.invalid&&building()&&/^(Missing or unavailable|No option)/.test(r.invalid)?{...r,ok:false,missing:r.invalid,invalid:undefined}:r
   async function serve(src,test,fn,slot){
     if(pool){
       const name=slot||(/\/(candidate|base)$/.test(src)?'stable':'work')
@@ -88,7 +90,8 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
       return {ok:r.code===test.exit&&r.stdout.trim()===test.expected,exit:r.code,actual:r.stdout.trim().slice(0,500)}
     }
     const image=run+'/'+label+'.png'
-    const result=await serve(src,null,h=>chromiumRun(browser,route?{...h,url:h.origin+route}:h,test,image))
+    const drive=h=>chromiumRun(browser,{...h,...(route?{url:h.origin+route}:{}),onStep:(i,s)=>step(test,i,s)},test,image)
+    const result=missing(await serve(src,null,drive))
     if(result.invalid)throw Object.assign(Error(result.invalid),{page:result.page,step:{index:result.at,...test.steps[result.at]}})
     if(live&&viewer()){
       let other
@@ -100,10 +103,11 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
           note('Running','The Desktop tab did not answer. Continuing with the independent Chromium result.',{channel:'Chromium · Desktop tab unavailable'})
           return result
         }
+        other=missing(other)
         save(run+'/'+label+'-desktop.json',other)
         if(!other.invalid&&other.ok===result.ok&&other.at===result.at&&outcomes(other,!!pool)===outcomes(result,!!pool)){result.desktop=true;break}
         if(!i&&pool)continue
-        const again=pool&&await serve(src,null,h=>chromiumRun(browser,route?{...h,url:h.origin+route}:h,test,image))
+        const again=pool&&missing(await serve(src,null,drive))
         if(!again||again.ok!==result.ok||again.at!==result.at)throw Error('Desktop and independent replay disagree. Make the test independent of timing and existing records.')
         // Two independent runs agree. Keep the difference as evidence and go on.
         result.desktopDifference={ok:other.ok,at:other.at,problem:other.invalid}

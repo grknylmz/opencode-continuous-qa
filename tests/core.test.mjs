@@ -49,7 +49,7 @@ test('sandbox restricts reads and writes to working copy and prevents external p
 test('one project owner, focus pause, stale capture rejection, explicit stop and resume protection',async t=>{
   const d=tmp(),root=home(d)
   t.after(()=>{fs.rmSync(root,{recursive:true,force:true});fs.rmSync(d,{recursive:true})})
-  save(root+'/control.json',{mode:'desktop',owner:'first',beat:Date.now(),epoch:'abc'})
+  save(root+'/control.json',{mode:'team',owner:'first',beat:Date.now(),epoch:'abc'})
   save(root+'/lock.json',{pid:process.pid})
   const h={url:'http://127.0.0.1:10001/',receipt:()=>({ok:true})}
   const pending=desktopRun(root,h,d+'/image.png',()=>{})

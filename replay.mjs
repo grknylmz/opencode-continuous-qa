@@ -84,7 +84,7 @@ export async function replayPatch(dir,folder){
       guard(report.after,after.metrics)
       const gains=[]
       for(const action of report.actions.filter(a=>a.status==='passed')){
-        if(action.role==='fixer'){
+        if(action.role==='builder'){
           if(report.proofHash||!report.carried){
             const ok=report.suiteFailed?await onCopy(parent,'suite',async cwd=>(await suite(cwd))):(await lab.play(parent,tests[0],'before')).ok
             if(ok)throw Error('Reported failure did not reproduce')

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 if [[ "$(uname -s)" != Darwin || ! -x /usr/bin/sandbox-exec ]]; then
-  echo 'Continuous QA currently requires macOS and /usr/bin/sandbox-exec.' >&2
+  echo 'Software Factory currently requires macOS and /usr/bin/sandbox-exec.' >&2
   exit 1
 fi
 if ! command -v node >/dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 24 ? 1 : 0)'; then

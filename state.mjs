@@ -6,9 +6,12 @@ import {createHash,randomUUID} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 export const engine=path.dirname(fileURLToPath(import.meta.url))
-export const dataRoot=path.join(os.homedir(),'.local/share/continuous-qa')
+export const dataRoot=path.join(os.homedir(),'.local/share/software-factory')
 export const hash=s=>createHash('sha256').update(s).digest('hex')
-export const read=(f,other={})=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch(e){if(e.code==='ENOENT')return other;throw e}}
+export function read(f,other){
+  if(arguments.length<2)other={}
+  try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch(e){if(e.code==='ENOENT')return other;throw e}
+}
 export function save(f,obj){
   fs.mkdirSync(path.dirname(f),{recursive:true,mode:0o700})
   const tmp=f+'.'+randomUUID()
@@ -23,9 +26,9 @@ export function inspect(dir){
   const live=alive(read(root+'/lock.json').pid)
   const team=read(root+'/team.json'),usage=read(root+'/usage.json'),d=read(root+'/delivery.json')
   const recoveries=read(root+'/recoveries.json',[])
-  const plan=read(root+'/plan.json'),last=team.run||team.lastRun
+  const last=team.run||team.lastRun
   const today=usage.day===new Date().toISOString().slice(0,10)
-  return {...state,root,requireFocus:p.requireFocus===true,queue:plan.queue||team.queue,planning:plan.current,unresolved:team.unresolved,recoveries:recoveries.slice(-5),teamRun:last,teamPatch:last&&last+'/verified.patch',bank:team.tests?.length,calls:today?usage.calls:0,totalCalls:usage.total||0,model:p.model,focus:p.focus,mode:ctl.mode,live,finishing:fs.existsSync(root+'/finish.json'),
+  return {...state,root,requireFocus:p.requireFocus===true,recoveries:recoveries.slice(-5),teamRun:last,teamPatch:last&&last+'/verified.patch',bank:team.tests?.length,calls:today?usage.calls:0,totalCalls:usage.total||0,model:p.model,focus:p.focus,mode:ctl.mode,live,finishing:fs.existsSync(root+'/finish.json'),
     delivery:d.branch?{branch:d.branch,target:d.target,commits:d.commits||0,waiting:d.waiting,merges:(d.merges||[]).slice(-5),worktree:root+'/worktree'}:undefined,request:live?read(root+'/request.json',null):null}
 }
 const background=owner=>String(owner||'').startsWith('desktop:')
@@ -37,27 +40,27 @@ export function pulseAll(owner){
   for(const id of fs.readdirSync(base)){
     try{
       const root=path.join(base,id),ctl=read(root+'/control.json')
-      if(!['desktop','team'].includes(ctl.mode))continue
+      if(!['team'].includes(ctl.mode))continue
       const dir=read(root+'/profile.json').directory
       if(!dir||!fs.existsSync(dir)||home(dir)!==root)continue
       active.push(dir)
       // An open dashboard renews its own claim every two seconds.
       if(ctl.owner!==owner&&Date.now()-ctl.beat<6000)continue
       control(dir,{action:'pulse',owner})
-    }catch(e){console.error('Continuous QA could not supervise '+id,e.message)}
+    }catch(e){console.error('Software Factory could not supervise '+id,e.message)}
   }
   return active
 }
 export function control(dir,input){
   dir=fs.realpathSync(dir)
   const {action,owner,model}=input, root=home(dir)
-  if(!['status','pulse','start','once','sprint','team','stop','pause','resume','capture','finish'].includes(action))throw Error('Unknown action')
+  if(!['status','pulse','sprint','team','stop','pause','resume','capture','finish'].includes(action))throw Error('Unknown action')
   if(action==='status')return inspect(dir)
   const file=root+'/control.json',profile=root+'/profile.json'
   const old=read(file,{mode:'off'}), now=Date.now(), p=read(profile)
   if(action==='capture'){
     const req=read(root+'/request.json')
-    if(!req.id||req.id!==input.id||owner!==old.owner||!['desktop','team'].includes(old.mode))throw Error('Expired capture')
+    if(!req.id||req.id!==input.id||owner!==old.owner||!['team'].includes(old.mode))throw Error('Expired capture')
     if(input.mirror)save(root+'/response.json',{id:req.id,mirror:true,focused:input.focused===true})
     else if(input.error)save(root+'/response.json',{id:req.id,error:String(input.error).slice(0,200)})
     else {
@@ -74,17 +77,17 @@ export function control(dir,input){
     return inspect(dir)
   }
   if(action==='stop'||action==='pause'){
-    if(action==='pause'&&!['team','desktop','once','sprint'].includes(old.mode))return inspect(dir)
+    if(action==='pause'&&!['team','sprint'].includes(old.mode))return inspect(dir)
     if(action==='stop')for(const f of ['checkpoint','finish'])fs.rmSync(root+'/'+f+'.json',{force:true})
     save(file,{...old,previous:old.mode==='paused'?old.previous:old.mode,mode:action==='stop'?'stopped':'paused',epoch:randomUUID()})
-    if(['team','desktop'].includes(old.mode))wake(root,dir,old,now,true)
+    if(['team'].includes(old.mode))wake(root,dir,old,now,true)
     return inspect(dir)
   }
-  if(action==='pulse'&&!['desktop','team'].includes(old.mode))return {...inspect(dir),request:null}
+  if(action==='pulse'&&!['team'].includes(old.mode))return {...inspect(dir),request:null}
   const lock=read(root+'/lock.json')
   const live=alive(lock.pid)
   if(action==='pulse'&&old.owner&&old.owner!==owner&&now-old.beat<(background(owner)?6000:15000)&&!background(old.owner))return {...inspect(dir),request:null,other:true}
-  if(action!=='pulse'&&live)throw Error('QA is already running. Wait for the worker to stop.')
+  if(action!=='pulse'&&live)throw Error('The factory is already running. Wait for it to stop.')
   if(action==='resume'&&old.mode!=='paused')throw Error('Only paused runs can resume')
   if(action==='resume'&&!p.model)throw Error('Start a run first')
   if(action!=='pulse'){
@@ -92,17 +95,17 @@ export function control(dir,input){
     // A new run never reuses the model or focus of an earlier one.
     const resumed=action==='resume'
     const selected=resumed?p.model:model
-    if(!selected||!/^[-\w.]+\/[-\w.:/#]+$/.test(selected))throw Error('Pick a model in your OpenCode session, then run /qa-live again')
+    if(!selected||!/^[-\w.]+\/[-\w.:/#]+$/.test(selected))throw Error('Pick a model in your OpenCode session, then run /factory again')
     const focus=resumed?p.focus:String(input.focus??'').trim()
-    if(!resumed&&(!focus||focus.length>2000))throw Error('Describe what the team should focus on, in up to 2000 characters')
+    if(!resumed&&(!focus||focus.length>2000))throw Error('Describe the goal, in up to 2000 characters')
     // Earlier versions stored a daily cap, a wait between rounds and a short round limit.
     const {dailyCalls,intervalSeconds,visionModel,...kept}=p
     if(dailyCalls!==undefined&&kept.runSeconds===600)delete kept.runSeconds
     if(!resumed&&focus!==p.focus)fs.rmSync(root+'/plan.json',{force:true})
     save(profile,{runSeconds:7200,keepRuns:12,...kept,model:selected,focus,directory:dir})
   }
-  if(action!=='pulse'&&['once','sprint'].includes(old.mode)&&now-old.beat<10000)throw Error('QA is starting')
-  const ctl=action==='pulse'?{...old,owner,beat:now,...(input.viewer?{viewer:now}:{})}:{...(input.viewer?{viewer:now}:{}),mode:action==='resume'?(old.previous||'desktop'):action==='start'?'desktop':action,epoch:randomUUID(),owner,beat:now}
+  if(action!=='pulse'&&['sprint'].includes(old.mode)&&now-old.beat<10000)throw Error('The factory is starting')
+  const ctl=action==='pulse'?{...old,owner,beat:now,...(input.viewer?{viewer:now}:{})}:{...(input.viewer?{viewer:now}:{}),mode:action==='resume'?'team':action,epoch:randomUUID(),owner,beat:now}
   save(file,ctl)
   if(live&&action==='pulse')wake(root,dir,ctl,now)
   const stale=lock.pid&&now-(fs.statSync(root+'/lock.json',{throwIfNoEntry:false})?.mtimeMs||0)<5000

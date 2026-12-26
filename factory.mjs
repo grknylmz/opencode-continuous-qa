@@ -8,7 +8,7 @@ if(!['sprint','once','status','pause','stop','resume','start','team','finish','d
 const run=(action)=>{
   let raw
   for(let retry=0;retry<12;retry++){
-    try{raw=execFileSync(read(engine+'/runtime.json').cli,['api','POST','/api/rpc/continuous-qa/control','-H','x-opencode-directory:'+process.cwd(),'-d',JSON.stringify({input:{data:JSON.stringify({action,model,focus})}})],{encoding:'utf8',stdio:['ignore','pipe','pipe']});break}
+    try{raw=execFileSync(read(engine+'/runtime.json').cli,['api','POST','/api/rpc/software-factory/control','-H','x-opencode-directory:'+process.cwd(),'-d',JSON.stringify({input:{data:JSON.stringify({action,model,focus})}})],{encoding:'utf8',stdio:['ignore','pipe','pipe']});break}
     catch(e){if(!String(e.stdout).includes('rpc.unavailable')||retry===11)throw e;Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,500)}
   }
   const data=JSON.parse(JSON.parse(raw).output.data)

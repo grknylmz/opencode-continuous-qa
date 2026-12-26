@@ -1,5 +1,5 @@
-id = "continuous-qa"
-name = "Continuous QA"
+id = "software-factory"
+name = "Software Factory"
 version = "3.7.1"
 contract = "1.22"
 entry = "init.ts"

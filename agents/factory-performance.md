@@ -1,5 +1,5 @@
 ---
-description: Engineering team performance
+description: Software Factory performance
 mode: primary
 permissions:
   - action: "*"

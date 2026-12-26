@@ -1,5 +1,5 @@
 {
-  "name": "opencode-continuous-qa",
+  "name": "opencode-software-factory",
   "private": true,
   "version": "3.7.1",
   "type": "module",
@@ -18,7 +18,7 @@
   "description": "An engineering team for OpenCode Desktop that tests isolated changes and builds reviewable patches.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/grknylmz/opencode-continuous-qa.git"
+    "url": "git+https://github.com/grknylmz/opencode-software-factory.git"
   },
   "engines": {
     "node": ">=24"

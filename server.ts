@@ -7,10 +7,10 @@ import {control,engine,home,pulseAll,read} from './state.mjs'
 import {createPicks,describeTeam,modelRef,parseModel,startTeam} from './team.mjs'
 import {dashboard} from './dashboard.mjs'
 const payload={type:'object',properties:{data:{type:'string'}},required:['data'],additionalProperties:false} as const
-const rpc=Rpc.define({id:'continuous-qa',methods:{control:{input:payload,output:payload,errors:{}}},events:{}})
+const rpc=Rpc.define({id:'software-factory',methods:{control:{input:payload,output:payload,errors:{}}},events:{}})
 const desktopOpen=()=>new Promise<boolean>(resolve=>execFile('/usr/bin/pgrep',['-f','OpenCode[^/]*\\.app/Contents/MacOS/'],{timeout:3000},error=>resolve(!error)))
 export default Plugin.define({
-  id:'continuous-qa',
+  id:'software-factory',
   async setup(ctx){
     const dir=ctx.location.directory
     let panel:Awaited<ReturnType<typeof dashboard>>|undefined
@@ -23,7 +23,7 @@ export default Plugin.define({
     const owner='desktop:'+process.pid
     let busy=false
     // Shared by every project instance of this plugin in the server process.
-    const streams:Set<string>=(globalThis as any)[Symbol.for('continuous-qa.streams')]??=new Set()
+    const streams:Set<string>=(globalThis as any)[Symbol.for('software-factory.streams')]??=new Set()
     const stream=(project:string)=>{
       const root=home(project),sessionID=streams.has(root)?undefined:due(root)
       if(!sessionID)return
@@ -38,12 +38,12 @@ export default Plugin.define({
     const supervise=setInterval(async()=>{
       if(busy)return
       busy=true
-      try{if(await desktopOpen())for(const project of pulseAll(owner))stream(project)}catch(e){console.error('Continuous QA supervisor',e)}finally{busy=false}
+      try{if(await desktopOpen())for(const project of pulseAll(owner))stream(project)}catch(e){console.error('Software Factory supervisor',e)}finally{busy=false}
     },3000)
     supervise.unref?.()
     // The label shows in the chat at once. The model only repeats the result.
     const say=(sessionID:string,label:string,text:string)=>ctx.session.synthetic({sessionID,description:label,
-      text:'Result of a Continuous QA command. A separate background team does the work. Tell me this result in a few short lines. Do not use tools, open anything or start working on the focus yourself.\n\n'+text})
+      text:'Result of a Software Factory command. A separate background team does the work. Tell me this result in a few short lines. Do not use tools, open anything or start working on the focus yourself.\n\n'+text})
     const picks=createPicks()
     const catalog=async():Promise<any[]>=>{
       const models:any=await ctx.model.list().catch(()=>undefined)
@@ -67,7 +67,7 @@ export default Plugin.define({
     const askModel=async(sessionID:string)=>{
       const usable=(await catalog()).filter(x=>x.enabled!==false&&x.capabilities?.input?.includes('image'))
       const recent:any=await ctx.session.list({limit:60}).catch(()=>undefined)
-      const refs=[...new Set<string>([...(recent?.data||[]).filter((x:any)=>x.model&&!x.agent?.startsWith('qa-')).map((x:any)=>modelRef(x.model)),...usable.map(modelRef)])]
+      const refs=[...new Set<string>([...(recent?.data||[]).filter((x:any)=>x.model&&!x.agent?.startsWith('factory-')).map((x:any)=>modelRef(x.model)),...usable.map(modelRef)])]
         .filter(r=>{const m=parseModel(r);return usable.some(x=>x.providerID===m.providerID&&x.id===m.id)})
       if(!refs.length)throw Error('No model that can read images is available')
       const form=await ctx.session.form.create({sessionID,title:'Which model should the QA team use?',fields:[{key:'model',type:'string',title:'Model',description:'Recently used models come first. You can also type provider/model#effort.',required:true,custom:true,options:refs.map(r=>({value:r,label:r}))}]})
@@ -101,7 +101,7 @@ export default Plugin.define({
         const model=await known(sessionID)
         if(model)return begin(model)
         // Answering can take a while, so the command itself does not wait.
-        void askModel(sessionID).then(async m=>{if(m)await say(sessionID,...await begin(m))}).catch(e=>say(sessionID,'QA team: '+(e?.message||e),'The command failed. '+(e?.message||e))).catch(e=>console.error('Continuous QA',e))
+        void askModel(sessionID).then(async m=>{if(m)await say(sessionID,...await begin(m))}).catch(e=>say(sessionID,'QA team: '+(e?.message||e),'The command failed. '+(e?.message||e))).catch(e=>console.error('Software Factory',e))
       }))
       editor.add(command('qa-status','Show what the QA team is doing and what it fixed',()=>['QA team status',describeTeam(dir)]))
       editor.add(command('qa-stop','Stop the QA team in this project',()=>{

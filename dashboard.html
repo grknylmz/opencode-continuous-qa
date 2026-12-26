@@ -18,7 +18,7 @@ section>div{padding:12px 18px;border-bottom:1px solid #e0e6e4}#stage{padding:0;o
 <div id="deliveryBox" hidden><small>FIXES</small><p id="delivery"></p></div>
 <div id="team" hidden><small>ENGINEERING ROUND</small><p id="count"></p><pre id="actions"></pre><small>WORK PLAN</small><pre id="plan"></pre><pre id="recovery"></pre><small>MEASUREMENTS</small><pre id="metrics"></pre><hr></div>
 <p id="scheduled"></p><small>CHECKS</small><pre id="results"></pre>
-<p id="suite"></p><hr><small>NEXT CASE</small><p id="next"></p><details><summary>Visual review</summary><p id="visual"></p></details>
+<p id="suite"></p><hr><small>NEXT CASE</small><p id="next"></p><details><summary>Visual review</summary><p id="inspector"></p></details>
 <details><summary>Evidence folder</summary><p id="path"></p><p id="bank"></p></details>
 </article><section><div id="status">Live browser</div><div id="stage"><iframe title="Local QA test" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" srcdoc="<body style='margin:12%;color:#184437;font:26px system-ui'>Select Start team for continuous engineering.<p>Start QA runs focused checks only.</p><p style='font-size:20px'>Use synthetic data. Code excerpts and screenshots will go to the selected model. Work continues while OpenCode Desktop is open. Keep this tab open to watch live tests.</p></body>"></iframe></div>
 <div id="review" hidden><strong id="reviewTitle">Verified change</strong><p id="cause"></p><img alt="Before" id="before"> <img alt="After" id="after"><details id="mobile" hidden><summary>Mobile layout · before and after</summary><img alt="Mobile before" id="mobileBefore"> <img alt="Mobile after" id="mobileAfter"></details><pre id="patch"></pre></div>
@@ -60,7 +60,7 @@ async function update(action='pulse'){
   write('metrics',Object.entries(s.before||{}).filter(([k,v])=>v||s.after?.[k]).map(([k,v])=>(labels[k]||k)+'     '+v+(s.after?' → '+s.after[k]:'')).join('\n')||'No measured issues')
   write('results',(s.results||[]).map(r=>(r.ok?'PASS   ':'FAIL   ')+r.label+(r.at!=null?' · step '+(r.at+1):'')).join('\n')||'No tests yet')
   write('suite',s.suite?'Project suite · '+s.suite.status:'')
-  write('next',s.next||'Discover the project');write('visual',[s.visual?.observed,...(Array.isArray(s.visual?.issues)?s.visual.issues:[])].filter(Boolean).join(' · '));write('path',s.run||s.root)
+  write('next',s.next||'Discover the project');write('inspector',[s.visual?.observed,...(Array.isArray(s.visual?.issues)?s.visual.issues:[])].filter(Boolean).join(' · '));write('path',s.run||s.root)
   write('status',s.other?'Another window owns this run':s.request?.ready?(s.mode==='team'&&!s.requireFocus?'Desktop replay received · Comparing assertions':'Keep the test visible for verification'):'Live browser · Screenshots from independent Chromium replay')
   if(s.request&&s.request.id!==current){current=s.request.id;size={width:s.request.width||1100,height:s.request.height||760};fit();frame.removeAttribute('srcdoc');frame.src=s.request.url}
   const folder=s.patch?s.run:s.teamRun

@@ -28,7 +28,7 @@ export function createFeed(root){
     if(extra.end)test=''
     last=key
     fs.mkdirSync(root,{recursive:true})
-    fs.appendFileSync(file(root),JSON.stringify({seq:++seq,at:Date.now(),who,text,round:extra.round,end:extra.end})+'\n',{mode:0o600})
+    fs.appendFileSync(file(root),JSON.stringify({seq:++seq,at:Date.now(),who,text,round:extra.round,item:extra.item,kind:extra.kind,end:extra.end})+'\n',{mode:0o600})
   }
 }
 // Internal steps that say nothing new to a person are left out.
@@ -37,35 +37,50 @@ export function fromNote(phase,detail){
   if(phase==='Checking'&&/^Merged result/.test(detail))return ['Tester',detail]
   if(phase==='Checking')return ['Tester','Testing the proposed change']
   if(quiet.includes(phase))return
-  if(['Fixer','Ux','Architect','Performance'].includes(phase)&&!/^Reading /.test(detail))return [phase,'Working on a change']
+  if(['Builder','Ux','Architect','Performance'].includes(phase)&&!/^Reading /.test(detail))return [phase,/^Build this/.test(detail)?'Building the item':'Working on a change']
   if(phase==='Designer'&&!/^(Looking|Regenerating|Rechecked)/.test(detail))return ['Designer','Writing a test for: '+detail]
+  if(['Regression','Resolving conflict','Finishing','Retrying'].includes(phase))return [{Regression:'Tester',Retrying:'Factory'}[phase]||'Shipper',phase==='Regression'?'Checking '+detail:detail]
+  if(phase==='Revising')return ['Builder',detail]
+  if(phase==='Waiting for focus')return ['Tester',detail]
   if(phase==='Reproduce')return ['Tester','Running: '+detail]
-  if(phase==='Visual review')return ['Visual','Checking the screenshots']
+  if(phase==='Visual review')return ['Inspector','Checking the screenshots']
   if(phase==='Triage')return ['Verifier',detail]
   if(phase==='Validation')return ['Tester','Running all saved tests on the result']
   return [phase,detail]
 }
 export function fromReply(role,x){
   const who=role[0].toUpperCase()+role.slice(1),count=(n,s)=>n+' '+s+(n===1?'':'s')
-  if(role==='coordinator'){
+  if(role==='planner'){
     if(Array.isArray(x.directories))return [who,'Work area: '+x.directories.slice(0,8).join(', ')]
-    if(x.covered===true)return [who,'No untested journey left for now']
-    if(x.journey)return [who,'Next: '+short(x.journey,220)+(x.backlog?.length?' (+'+count(x.backlog.length,'more task')+')':'')]
+    if(x.impossible)return [who,'Cannot be built here. '+short(x.impossible,220)]
+    if(x.journey)return [[who,'Planned: '+short(x.title||x.journey,120)],...(x.criteria||[]).slice(0,6).map((c,i)=>[who,(i+1)+'. '+short(c,200)])]
   }
-  if(role==='visual'&&x.observed)return [who,(Array.isArray(x.issues)&&x.issues.length?count(x.issues.length,'visual issue')+': '+x.issues.slice(0,3).map(i=>short(i,90)).join('; '):'No visual issues')]
-  if(['fixer','ux','architect','performance'].includes(role)){
-    const files=[...new Set((Array.isArray(x.edits)?x.edits:[]).map(e=>e?.file).filter(Boolean))]
-    if(files.length)return [who,'Proposes: '+short(x.summary||x.cause,180)+' ['+files.slice(0,4).join(', ')+(files.length>4?', …':'')+']']
+  if(role==='scout'){
+    const items=Array.isArray(x.items)?x.items:[]
+    if(!items.length)return [who,'Nothing new to do within the goal for now']
+    return [[who,'Added '+count(items.length,'item')+' to the backlog'],...items.slice(0,12).map(i=>[who,'+ '+short(i.title||i.journey,110)+(i.kind?' ('+i.kind+')':'')])]
+  }
+  if(role==='designer'){
+    if(x.explore)return [who,'Wants to see '+(x.explore.route||'the start page')+' after '+count(x.explore.steps?.length||0,'step')]
+    if(x.primary?.title)return [who,'Test ready: '+short(x.primary.title,150)+(x.primary.steps?' ('+count(x.primary.steps.length,'step')+')':'')]
+  }
+  if(role==='inspector'&&x.observed)return [who,(Array.isArray(x.issues)&&x.issues.length?count(x.issues.length,'visual issue')+': '+x.issues.slice(0,3).map(i=>short(i,90)).join('; '):'No visual issues')]
+  if(['builder','ux','architect','performance'].includes(role)){
+    const lines=t=>t?String(t).split('\n').length:0,edits=Array.isArray(x.edits)?x.edits:[],files=[...new Set(edits.map(e=>e?.file).filter(Boolean))]
+    const rows=files.slice(0,10).map(f=>{const own=edits.filter(e=>e.file===f);return [who,'Editing '+f+'  +'+own.reduce((n,e)=>n+lines(e.replace),0)+' −'+own.reduce((n,e)=>n+lines(e.find),0)]})
+    for(const c of (Array.isArray(x.create)?x.create:[]).slice(0,10))if(c?.file)rows.push([who,'New file '+c.file+'  +'+lines(c.content)])
+    if(rows.length)return [[who,short(x.summary||x.cause,180)],...rows]
     if(!x.need?.length&&x.cause)return [who,'No change: '+short(x.cause,200)]
   }
   if(role==='verifier'){
+    if(Array.isArray(x.missing)&&x.accept===false&&x.missing.length)return [[who,'Sent back. '+short(x.reason,260)],...x.missing.slice(0,5).map(m=>[who,'Missing: '+short(m,180)])]
     if(typeof x.defect==='boolean')return [who,(x.defect?'Real defect. ':'Wrong test, not a defect. ')+short(x.reason,200)]
-    if(typeof x.accept==='boolean')return [who,(x.accept?'Accepted. ':'Rejected. ')+short(x.reason,200)]
+    if(typeof x.accept==='boolean')return [who,(x.accept?'Accepted. ':'Sent back. ')+short(x.reason,200)]
   }
 }
 export function outcome(state,pause){
   const next=pause?' Next attempt in '+(pause<60?pause+' s':Math.round(pause/60)+' min')+'.':''
-  const text={Verified:'Fixed and verified. ',Merged:'Merged. ',Passed:'No defect found. ',Covered:'Nothing new to fix. ',Skipped:'Skipped. ',Blocked:'Not completed. '}[state.phase]||''
+  const text={Verified:'Built and verified. ',Merged:'Shipped. ',Passed:'No defect found. ',Covered:'Nothing new to fix. ',Skipped:'Skipped. ',Blocked:'Not completed. '}[state.phase]||''
   return text+(['Passed','Covered'].includes(state.phase)?'':short(state.detail,320))+next
 }
 
@@ -82,7 +97,7 @@ export function due(root){
   return chat.session
 }
 const quote=s=>/^[\w@%+=:,./-]+$/.test(s)?s:"'"+s.replaceAll("'","'\\''")+"'"
-export const watchCommand=root=>quote(engine+'/qa-team')+' '+path.basename(root).slice(0,8)
+export const watchCommand=root=>quote(engine+'/factory-stream')+' '+path.basename(root).slice(0,8)
 // A block closes regularly, so its text shows even where only finished blocks
 // are rendered. `block` is the shortest time a block stays open.
 export async function watch(id,out=s=>process.stdout.write(s),{block=40000,alive=20000,poll=300}={}){
@@ -90,22 +105,22 @@ export async function watch(id,out=s=>process.stdout.write(s),{block=40000,alive
   if(!name)throw Error('Unknown project')
   const root=base+'/'+name,chat=JSON.stringify(read(root+'/chat.json')),started=Date.now(),project=path.basename(read(root+'/profile.json').directory||'')
   const first=read(root+'/stream.json')
-  let {cursor=0,round,who='Team',since=Date.now()}=first,printed=false,shown=Date.now()
+  let {cursor=0,round,who='Factory',since=Date.now()}=first,printed=false,shown=Date.now()
   const keep=x=>save(root+'/stream.json',{cursor,round,who,since,...x})
   const line=(at,name,text)=>{out(new Date(at).toTimeString().slice(0,8)+'  '+name.padEnd(12)+text+'\n');printed=true;shown=Date.now()}
   for(;;){
     // Another chat took over.
     if(JSON.stringify(read(root+'/chat.json'))!==chat)return
     for(const e of entries(root,cursor)){
-      if(!printed&&!round||e.round&&e.round!==round)out('QA team · '+project+(e.round?' · round '+e.round:'')+'\n')
+      if(!printed&&!round||e.round&&e.round!==round)out('Software Factory · '+project+(e.round?' · round '+e.round:'')+'\n')
       round=e.round||round||0;cursor=e.seq;who=e.who;since=e.at
-      line(e.at,e.end?'Result':e.who,e.text)
+      line(e.at,e.end?'Result':e.kind==='thought'?e.who+' ·':e.who,e.text)
       if(e.end){round=undefined;keep({open:false});return}
     }
     keep({open:true,beat:Date.now(),pid:process.pid})
     const ctl=read(root+'/control.json')
-    if(!['team','desktop'].includes(ctl.mode)){line(Date.now(),'Team',ctl.mode==='paused'?'Paused':'Stopped');keep({open:false});return}
-    if(Date.now()-ctl.beat>20000){line(Date.now(),'Team','Waiting for OpenCode Desktop');keep({open:false});return}
+    if(!['team','desktop'].includes(ctl.mode)){line(Date.now(),'Factory',ctl.mode==='paused'?'Paused':'Stopped');keep({open:false});return}
+    if(Date.now()-ctl.beat>20000){line(Date.now(),'Factory','Waiting for OpenCode Desktop');keep({open:false});return}
     if(Date.now()-shown>=alive)line(Date.now(),who,'still working ('+Math.round((Date.now()-since)/1000)+' s)')
     if(printed&&Date.now()-started>=block){keep({open:true});return}
     await wait(poll)

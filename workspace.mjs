@@ -75,8 +75,17 @@ export function outline(files){
   return {source:Object.keys(files).filter(f=>sourceExt.test(f)).length,directories:Object.entries(count).sort((a,b)=>b[1]-a[1]).slice(0,500).map(([d,n])=>d+' ('+n+')'),routes:routes.slice(0,300)}
 }
 export function applyEdits(folder,files,edits){
-  if(!Array.isArray(edits)||!edits.length||edits.length>24)throw Error('Require 1–24 exact replacements')
-  for(const {file,find,replace} of edits){
+  if(!Array.isArray(edits)||!edits.length||edits.length>60)throw Error('Require 1–60 exact replacements or new files')
+  for(const {file,find,replace,create} of edits){
+    if(create!==undefined){
+      // New product files only, inside the project and next to existing rules.
+      const f=path.join(folder,String(file))
+      if(typeof file!=='string'||path.isAbsolute(file)||/(^|\/)\.\.(\/|$)|[\x00-\x1f\\]/.test(file)||Object.hasOwn(files,file)||fs.existsSync(f)||!editable(file)||typeof create!=='string'||!create.trim()||create.length>80000||!shareable(file,create))throw Error('Disallowed new file '+String(file))
+      fs.mkdirSync(path.dirname(f),{recursive:true})
+      if(!fs.realpathSync(path.dirname(f)).startsWith(fs.realpathSync(folder)))throw Error('Symlink rejected')
+      fs.writeFileSync(f,create.endsWith('\n')?create:create+'\n')
+      continue
+    }
     if(typeof file!=='string'||path.isAbsolute(file)||file.split('/').includes('..')||!Object.hasOwn(files,file)||!editable(file)||typeof find!=='string'||!find.trim()||typeof replace!=='string'||replace===find||replace.length>10000||secret.test(replace))throw Error('Disallowed edit to '+String(file))
     const f=path.join(folder,file)
     if(fs.realpathSync(f)!==f)throw Error('Symlink rejected')
@@ -94,6 +103,11 @@ function git(cwd,args,allowed=[0]){
 export function patch(run,edits){
   const diffs=[]
   for(const file of new Set(edits.map(e=>e.file))){
+    if(!fs.existsSync(run+'/base/'+file)){
+      const d=git(run,['diff','--no-index','--no-ext-diff','--no-prefix','--','/dev/null','candidate/'+file],[1])
+      const body=d.slice(d.indexOf('\n')+1).replace(/^\+\+\+ ("?)candidate\//m,'+++ $1b/')
+      diffs.push('diff --git a/'+file+' b/'+file+'\n'+body);continue
+    }
     const d=git(run,['diff','--no-index','--no-ext-diff','--no-prefix','--','base/'+file,'candidate/'+file],[1])
     diffs.push(d.replace(/^(diff --git |--- |\+\+\+ )("?)(base|candidate)\//gm,(_,a,b,c)=>a+b+(c==='base'?'a/':'b/')).replace(/^(diff --git .+? )("?)candidate\//gm,'$1$2b/'))
   }

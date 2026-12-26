@@ -273,6 +273,7 @@ async function drive(page,h,test){
   const checks=[]
   await page.waitForTimeout(300)
   for(const [index,s] of test.steps.entries()){
+    h.onStep?.(index,s)
     if(s.op==='goto'){
       const r=await page.goto(h.origin+s.value,{timeout:120000})
       // A not-found page can be the expected result. Server errors never are.

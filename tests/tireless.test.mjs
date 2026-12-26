@@ -16,7 +16,7 @@ test('every start needs the session model and a focus, and never reuses the last
   const d=temp(t),root=home(d)
   save(root+'/profile.json',{model:'old/model',focus:'old focus',dailyCalls:40,intervalSeconds:300,runSeconds:600})
   assert.throws(()=>control(d,{action:'team',focus:'chat'}),/Pick a model/)
-  assert.throws(()=>control(d,{action:'team',model:'a/b#medium',focus:'  '}),/focus on/)
+  assert.throws(()=>control(d,{action:'team',model:'a/b#medium',focus:'  '}),/Describe the goal/)
   assert.equal(read(root+'/profile.json').model,'old/model')
   assert.throws(()=>control(d,{action:'finish'}),/Start or resume/)
 })
@@ -97,52 +97,70 @@ test('the saved bank keeps fix tests longest',()=>{
   const bank=[{n:0},{n:1},{n:2,fix:true},{n:3},{n:4,fix:true}]
   assert.deepEqual(trimBank(bank,4).map(x=>x.n),[0,1,2,4]);assert.deepEqual(trimBank(bank,3).map(x=>x.n),[0,1,2])
 })
-test('rounds follow each other at once, commit fixes, and merge when the list is done',{timeout:120000},async t=>{
+test('the factory ships fixes by itself, builds a feature with a new file and waits for Ship',{timeout:180000},async t=>{
   const d=temp(t),demo=d+'/demo',plugin=d+'/plugin'
-  fs.mkdirSync(plugin);fs.mkdirSync(demo);fs.mkdirSync(d+'/.local/share/continuous-qa/actors',{recursive:true})
-  fs.writeFileSync(demo+'/calc.js',"const [a]=process.argv.slice(2);console.log(a==='two'?1:a==='three'?1:0)\n")
-  fs.writeFileSync(demo+'/README.md','two prints 2, three prints 3, zero prints 0')
+  fs.mkdirSync(plugin);fs.mkdirSync(demo);fs.mkdirSync(d+'/.local/share/software-factory/actors',{recursive:true})
+  fs.writeFileSync(demo+'/calc.js',"const [a]=process.argv.slice(2)\nconsole.log(a==='two'?1:0)\n")
+  fs.writeFileSync(demo+'/README.md','two prints 2, zero prints 0')
   const git=(...a)=>execFileSync('/usr/bin/git',a,{cwd:demo,encoding:'utf8'}).trim()
   git('init','-q','-b','main');git('config','user.name','T');git('config','user.email','t@example.invalid');git('add','.');git('commit','-qm','start')
   for(const f of fs.readdirSync(engine))if(f.endsWith('.mjs'))fs.copyFileSync(engine+'/'+f,plugin+'/'+f)
   fs.symlinkSync(engine+'/node_modules',plugin+'/node_modules')
   fs.writeFileSync(plugin+'/stub.mjs',`#!${process.execPath}
 import fs from 'node:fs'
-const a=process.argv,role=a[a.indexOf('--agent')+1].slice(3),model=a[a.indexOf('-m')+1],input=JSON.parse(fs.readFileSync(a[a.lastIndexOf('-f')+1])),text=a.at(-1)
+const a=process.argv,role=a[a.indexOf('--agent')+1].slice('factory-'.length),model=a[a.indexOf('-m')+1],input=JSON.parse(fs.readFileSync(a[a.lastIndexOf('-f')+1])),text=a.at(-1)
 fs.appendFileSync(process.env.HOME+'/calls',JSON.stringify({role,model,focus:input.userFocus,told:text.includes('numbers must be right'),at:Date.now()})+'\\n')
-const probe=(i,e)=>({title:i,input:i,expected:e,exit:0}),n=input.plan?.journey?.includes('three')?'three':'two'
-const answer={coordinator:()=>input.explored?.length>=2?{journey:'done',covered:true}:{journey:'two prints 2',files:['calc.js'],backlog:[{journey:'three prints 3',files:['calc.js']}]},
- designer:()=>({primary:probe(n,n==='two'?'2':'3'),adjacent:probe('zero','0')}),
- fixer:()=>({cause:n,edits:[{file:'calc.js',find:"'"+n+"'?1",replace:"'"+n+"'?"+(n==='two'?2:3)}]}),
+const probe=(i,e)=>({title:i,input:i,expected:e,exit:0}),feature=input.plan?.kind==='feature'
+const answer={scout:()=>input.explored?.length?{items:[],covered:true}:{items:[{title:'Two is wrong',kind:'bug',journey:'two prints 2',criteria:['two prints 2'],files:['calc.js']},{title:'Support triple',kind:'feature',journey:'triple prints 3',criteria:['triple prints 3'],files:['calc.js']}]},
+ designer:()=>({primary:feature?probe('triple','3'):probe('two','2'),adjacent:probe('zero','0')}),
+ builder:()=>feature?{summary:'Support triple',cause:'triple',edits:[{file:'calc.js',find:"const [a]",replace:"const {triple}=require('./triple.js')\\nconst [a]"},{file:'calc.js',find:"'two'?2:0",replace:"'two'?2:a==='triple'?triple():0"}],create:[{file:'triple.js',content:'exports.triple=()=>3'}]}:{summary:'Print 2 for two',cause:'two',edits:[{file:'calc.js',find:"'two'?1",replace:"'two'?2"}]},
  verifier:()=>({accept:true,defect:true,reason:'ok'})}[role]()
-console.log(JSON.stringify({type:'text',sessionID:'s',part:{text:JSON.stringify(answer)}}))
+const out=x=>console.log(JSON.stringify({sessionID:'ses_'+role,...x}))
+out({type:'step_start'});out({type:'reasoning',part:{text:'Thinking as '+role}});out({type:'text',part:{text:JSON.stringify(answer)}})
 `,{mode:0o755})
   save(plugin+'/runtime.json',{cli:plugin+'/stub.mjs',node:process.execPath})
-  const root=d+'/.local/share/continuous-qa/projects/'+home(demo).split('/').at(-1),epoch='go'
+  const root=d+'/.local/share/software-factory/projects/'+home(demo).split('/').at(-1),epoch='go'
   save(root+'/profile.json',{runSeconds:100,keepRuns:9,model:'p/m#high',focus:'numbers must be right',command:['node','calc.js'],dailyCalls:1,intervalSeconds:300})
-  const beat=()=>save(root+'/control.json',{mode:'team',epoch,beat:Date.now()})
+  const beat=()=>save(root+'/control.json',{mode:'team',epoch,beat:Date.now()}),run=x=>execFileSync(process.execPath,[demo+'/calc.js',x],{encoding:'utf8'}).trim()
+  const until=async(fn,why)=>{for(let i=0;i<160&&!fn();i++){beat();await wait(400)}assert.ok(fn(),why+'\n'+log+JSON.stringify(read(root+'/backlog.json').items)+JSON.stringify(read(root+'/status.json')).slice(0,900))}
   beat()
   const worker=spawn(process.execPath,[plugin+'/worker.mjs',demo,epoch],{env:{...process.env,HOME:d},stdio:['ignore','pipe','pipe']})
   let log='';worker.stderr.on('data',x=>log+=x)
+  const items=()=>read(root+'/backlog.json',{items:[]}).items
   try{
-    for(let i=0;i<180&&!read(root+'/delivery.json').merges?.length;i++){beat();await wait(500)}
-    const merges=read(root+'/delivery.json').merges
-    assert.equal(merges?.length,1,log+JSON.stringify(read(root+'/status.json')).slice(0,1500))
-    assert.equal(merges[0].commits,2)
-    assert.equal(execFileSync(process.execPath,[demo+'/calc.js','three'],{encoding:'utf8'}).trim(),'3')
-    assert.equal(git('status','--porcelain'),'');assert.equal(git('log','--format=%an','-1'),'Continuous QA')
+    await until(()=>items()[0]?.status==='shipped','a fix ships without a click')
+    assert.equal(run('two'),'2')
+    await until(()=>items()[1]?.status==='ready','a feature is built')
+    await wait(1500);assert.equal(fs.existsSync(demo+'/triple.js'),false,'and waits for approval')
+    fs.writeFileSync(root+'/finish.json','{}')
+    await until(()=>items()[1]?.status==='shipped','Ship merges it')
+    assert.equal(run('triple'),'3');assert.equal(git('status','--porcelain'),'');assert.equal(git('log','--format=%an · %s','-1'),'Software Factory · Support triple')
+    assert.match(read(root+'/delivery.json').branch,/^factory\//)
+    assert.match(fs.readFileSync(root+'/evidence/2/change.patch','utf8'),/new file mode[\s\S]*\+exports\.triple/)
     const calls=fs.readFileSync(d+'/calls','utf8').trim().split('\n').map(x=>JSON.parse(x))
-    assert.ok(calls.length>4,'more calls than the old cap')
     assert.ok(calls.every(c=>c.focus==='numbers must be right'&&c.told&&c.model==='p/m#high'))
-    const gaps=calls.slice(1).map((c,i)=>c.at-calls[i].at)
-    assert.ok(Math.max(...gaps)<20000,'no wait between rounds')
     const feed=fs.readFileSync(root+'/feed.jsonl','utf8').trim().split('\n').map(x=>JSON.parse(x))
-    assert.ok(['Coordinator','Designer','Tester','Fixer','Verifier','Team'].every(w=>feed.some(e=>e.who===w)),'every agent reports')
-    assert.ok(feed.some(e=>e.end&&/^Fixed and verified/.test(e.text)));assert.ok(feed.some(e=>e.end&&/^Merged/.test(e.text)))
+    assert.ok(['Scout','Designer','Tester','Builder','Verifier','Shipper'].every(w=>feed.some(e=>e.who===w)),'every agent reports')
+    assert.ok(feed.some(e=>e.kind==='thought'&&e.item===2));assert.ok(feed.some(e=>/^New file triple\.js/.test(e.text)))
+    assert.ok(feed.some(e=>e.end&&/^Shipped/.test(e.text)))
+    const floor=read(root+'/floor.json');assert.equal(floor.agents.builder.session,'ses_builder');assert.ok(floor.agents.builder.ms>=0)
     // Nothing renews the claim once Desktop is closed.
     const closed=Date.now()
     await Promise.race([new Promise(r=>worker.on('close',r)),wait(25000)])
     assert.ok(worker.exitCode!==null||worker.signalCode,'stops when Desktop closes');assert.ok(Date.now()-closed<22000)
     assert.equal(fs.existsSync(root+'/lock.json'),false)
   }finally{if(worker.exitCode===null&&!worker.signalCode){worker.kill('SIGTERM');await new Promise(r=>worker.on('close',r))}}
+})
+test('a model account without credit stops at once with a clear reason',{timeout:60000},async t=>{
+  const d=temp(t),demo=d+'/demo',plugin=d+'/plugin'
+  fs.mkdirSync(plugin);fs.mkdirSync(demo);fs.mkdirSync(d+'/.local/share/software-factory/actors',{recursive:true});fs.writeFileSync(demo+'/calc.js','console.log(1)')
+  for(const f of fs.readdirSync(engine))if(f.endsWith('.mjs'))fs.copyFileSync(engine+'/'+f,plugin+'/'+f)
+  fs.symlinkSync(engine+'/node_modules',plugin+'/node_modules')
+  fs.writeFileSync(plugin+'/stub',`#!/bin/sh\nprintf '%s\\n' '{"type":"retry","sessionID":"s","attempt":2,"error":{"message":"no balance","response":{"body":"{\\"code\\":\\"1113\\"}"}}}'\nsleep 60\n`,{mode:0o755})
+  save(plugin+'/runtime.json',{cli:plugin+'/stub',node:process.execPath})
+  const root=d+'/.local/share/software-factory/projects/'+home(demo).split('/').at(-1)
+  save(root+'/profile.json',{runSeconds:100,keepRuns:9,model:'glm/x',focus:'g',command:['node','calc.js']});save(root+'/control.json',{mode:'sprint',epoch:'e'})
+  const began=Date.now()
+  execFileSync(process.execPath,[plugin+'/worker.mjs',demo,'e'],{env:{...process.env,HOME:d},timeout:50000,stdio:'pipe'})
+  assert.ok(Date.now()-began<30000);assert.match(read(root+'/status.json').detail,/glm\/x has no credit left/)
 })

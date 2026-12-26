@@ -6,9 +6,9 @@ import {execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 
 process.umask(0o077)
-const home=os.homedir(), base=path.join(home,'.local/share/continuous-qa')
+const home=os.homedir(), base=path.join(home,'.local/share/software-factory')
 const plugin=base+'/plugin', agents=base+'/actors/.opencode/agents'
-const link=home+'/.local/bin/oc-qa', command=plugin+'/qa.mjs'
+const link=home+'/.local/bin/oc-factory', command=plugin+'/factory.mjs'
 const config=home+'/.config/opencode/opencode.json'
 const uninstall=process.argv[2]==='--uninstall'
 const stat=file=>fs.lstatSync(file,{throwIfNoEntry:false})
@@ -35,7 +35,7 @@ function run(){
   const ours=stat(link)?.isSymbolicLink()&&fs.readlinkSync(link)===command
   if(!uninstall){
     check(!stat(link)||ours,'An unrelated command already exists at '+link)
-    check(!stat(plugin)||stat(plugin).isDirectory()&&stat(plugin+'/package.json')&&JSON.parse(read(plugin+'/package.json')).name==='opencode-continuous-qa','Unrecognized installation at '+plugin)
+    check(!stat(plugin)||stat(plugin).isDirectory()&&stat(plugin+'/package.json')&&JSON.parse(read(plugin+'/package.json')).name==='opencode-software-factory','Unrecognized installation at '+plugin)
   }
   mkdir(base)
   const active=stat(base+'/projects')&&fs.readdirSync(base+'/projects').some(id=>{
@@ -45,7 +45,7 @@ function run(){
     if(!Number.isInteger(pid)||pid<2)return false
     try{process.kill(pid,0);return true}catch{return false}
   })
-  check(!active,'Stop running Continuous QA workers before changing the installation.')
+  check(!active,'Stop running Software Factory workers before changing the installation.')
   function register(){
     if(uninstall!==registered)return
     mkdir(path.dirname(config))
@@ -58,7 +58,7 @@ function run(){
   if(uninstall){
     register()
     if(ours)fs.unlinkSync(link)
-    console.log('Unregistered Continuous QA. Local files, settings and patches remain in '+base)
+    console.log('Unregistered Software Factory. Local files, settings and patches remain in '+base)
     return
   }
   const stage=fs.mkdtempSync(base+'/install-'), next=stage+'/plugin'
@@ -72,14 +72,14 @@ function run(){
     run('npm',['ci','--ignore-scripts','--no-fund','--no-audit'])
     run(next+'/node_modules/.bin/playwright',['install','chromium','--only-shell'])
     replace(next+'/runtime.json',JSON.stringify({cli:path.resolve(process.argv[2]),node:process.execPath}))
-    fs.chmodSync(next+'/qa.mjs',0o700)
+    fs.chmodSync(next+'/factory.mjs',0o700)
     // Started from chats, where PATH may not contain Node.
     const sh=s=>"'"+s.replaceAll("'","'\\''")+"'"
-    replace(next+'/qa-team','#!/bin/sh\nexec '+sh(process.execPath)+' '+sh(command)+' watch "$1"\n')
-    fs.chmodSync(next+'/qa-team',0o700)
+    replace(next+'/factory-stream','#!/bin/sh\nexec '+sh(process.execPath)+' '+sh(command)+' watch "$1"\n')
+    fs.chmodSync(next+'/factory-stream',0o700)
     mkdir(path.dirname(link))
     mkdir(agents)
-    for(const name of fs.readdirSync('agents').filter(n=>/^qa-[a-z]+\.md$/.test(n)))replace(agents+'/'+name,read('agents/'+name))
+    for(const name of fs.readdirSync('agents').filter(n=>/^factory-[a-z]+\.md$/.test(n)))replace(agents+'/'+name,read('agents/'+name))
     if(stat(plugin))fs.renameSync(plugin,stage+'/old')
     try{
       fs.renameSync(next,plugin)
@@ -91,7 +91,7 @@ function run(){
       if(stat(stage+'/old'))fs.renameSync(stage+'/old',plugin)
       throw error
     }
-    console.log('Installed Continuous QA for this user. Run /qa-live followed by a focus in an OpenCode Desktop project.')
+    console.log('Installed Software Factory for this user. Run /qa-live followed by a focus in an OpenCode Desktop project.')
     if(!process.env.PATH.split(':').includes(path.dirname(link)))console.log('For the CLI, add ~/.local/bin to PATH.')
   }finally{if(!stat(stage+'/old')||stat(plugin))fs.rmSync(stage,{recursive:true,force:true})}
 }

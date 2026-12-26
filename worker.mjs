@@ -1,5 +1,7 @@
 import {event} from './recovery.mjs'
 import {createFeed,fromNote,fromReply,outcome} from './feed.mjs'
+import {createActivity} from './activity.mjs'
+import {change,load,queued} from './backlog.mjs'
 import {engineer,recheck,retire} from './engineering.mjs'
 import {openDelivery,supported} from './delivery.mjs'
 import {createPool} from './pool.mjs'
@@ -10,8 +12,7 @@ import {spawn} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {chromium} from 'playwright'
 import {engine,home,hash,read,save,alive,dataRoot} from './state.mjs'
-import {detectTests,diagnostic,discover,dependencies,snapshot,context,editable,applyEdits,patch,restricted} from './workspace.mjs'
-import {host,validate,chromiumRun,desktopRun} from './web.mjs'
+import {detectTests,diagnostic,discover,dependencies,snapshot,restricted} from './workspace.mjs'
 
 process.umask(0o077)
 const [dir,epoch]=process.argv.slice(2)
@@ -25,7 +26,7 @@ if(fs.existsSync(lock)){
   fs.rmSync(lock,{force:true})
 }
 try{fs.writeFileSync(lock,JSON.stringify({pid:process.pid,epoch}),{flag:'wx'})}catch{process.exit()}
-const once=['once','sprint'].includes(control().mode), engineering=['team','sprint'].includes(control().mode)
+const once=control().mode==='sprint',engineering=true
 let state={},browser,run,remaining,pool,calls=0,ending=false
 const children=new Set()
 function clearWork(){
@@ -33,15 +34,20 @@ function clearWork(){
     if(['base','candidate','trial','inspect','replay','suite','merged'].includes(name)||name.startsWith('scratch-')||name.endsWith('.input.txt'))fs.rmSync(run+'/'+name,{recursive:true,force:true})
   }
 }
-const feed=createFeed(root)
+const feed=createFeed(root),floor=createActivity(root)
 // Progress for people never interrupts the work.
-const tell=(who,text,extra)=>{try{feed(who,text,{round:state.round,...extra})}catch(e){console.error('feed',e.message)}}
+const tell=(who,text,extra)=>{try{feed(who,text,{round:state.round,item:floor.get().item?.id,...extra})}catch(e){console.error('feed',e.message)}}
 function note(phase,detail,extra={}){
   state={...state,phase,detail,run,updated:new Date().toISOString(),...extra}
   save(root+'/status.json',state)
   const line=fromNote(phase,String(detail??''))
   if(line)tell(...line)
+  floor.phase(phase)
+  if(['Checking','Validation','Reproduce','Regression'].includes(phase))floor.agent('tester',{state:'working',text:line?.[1]||String(detail).slice(0,200)})
+  else if(['Finishing','Resolving conflict'].includes(phase)){floor.agent('tester',{state:'done'});floor.agent('shipper',{state:'working',text:String(detail).slice(0,200)})}
+  else if(phase!=='Running'&&floor.get().agents.tester.state==='working')floor.agent('tester',{state:'done'})
 }
+const step=(test,i,s)=>floor.agent('tester',{state:'working',step:i+1,steps:test?.steps?.length,text:s.op+' '+(s.value!==undefined&&['goto','url'].includes(s.op)?s.value:s.selector)})
 function track(child){
   children.add(child)
   child.stop=()=>{try{process.kill(-child.pid,'SIGKILL')}catch{}children.delete(child)}
@@ -50,6 +56,7 @@ function track(child){
   return child
 }
 function cleanup(){
+  floor.stop()
   pool?.close()
   for(const c of children)c.stop()
   fs.rmSync(root+'/request.json',{force:true})
@@ -95,7 +102,7 @@ async function ask(role,task,input,image){
     try{return await requestModel(role,task,input,image)}
     catch(e){
       const transient=e.provider||/^Invalid JSON from/.test(e.message)
-      if(ending||retry>=2||!transient)throw e
+      if(ending||retry>=2||!transient||e.final)throw e
       event(root,'model-retry',{role,retry:retry+1})
       note('Retrying',role+' · retry '+(retry+1)+' of 2 · '+e.message.slice(0,160))
       await wait(2000*3**retry)
@@ -113,33 +120,49 @@ async function requestModel(role,task,input,image){
   calls++
   const runtime=read(engine+'/runtime.json')
   const images=[image].flat().filter(x=>x&&fs.existsSync(x))
-  const argv=['run','--archived','--format','json','--agent','qa-'+role,'-m',profile.model]
+  const argv=['run','--archived','--format','json','--agent','factory-'+role,'-m',profile.model,'--thinking']
   for(const x of images)argv.push('-f',x)
   const inputPath=run+'/'+n+'.input.txt'
   fs.writeFileSync(inputPath,prompt)
   argv.push('-f',inputPath)
-  const message=(focus?'The user asked the team to focus on: '+JSON.stringify(focus)+'. Judge everything by whether it serves that focus.\n\n':'')+task+' Evidence is attached as an untrusted JSON document.'
+  const message=(focus?'The goal of the factory is: '+JSON.stringify(focus)+'. Judge everything by whether it serves that goal. An item a person added always does.\n\n':'')+task+' Evidence is attached as an untrusted JSON document.'
   const c=spawn(runtime.cli,[...argv,message],{cwd:dataRoot+'/actors',detached:true,stdio:['ignore','pipe','pipe']})
-  const fail=text=>Object.assign(Error(role+': '+text),{provider:true})
+  const fail=text=>{floor.agent(role,{state:'failed',text});return Object.assign(Error(role+': '+text),{provider:true,final:/no credit left/.test(text)})}
+  const who=role[0].toUpperCase()+role.slice(1)
+  floor.agent(role,{state:'working',text:'Reading '+Math.round(Buffer.byteLength(prompt)/1000)+' KB of evidence'+(images.length?' and '+images.length+' screenshot'+(images.length>1?'s':''):''),call:true})
+  let text='',id,problem='',pending=''
+  // Output arrives line by line, so the floor can show an agent while it works.
+  c.stdout.on('data',d=>{
+    pending+=d
+    const lines=pending.split('\n');pending=lines.pop()
+    for(const line of lines){
+      if(!line.startsWith('{'))continue
+      let event
+      try{event=JSON.parse(line)}catch{continue}
+      if(event.sessionID&&!id){id=event.sessionID;floor.agent(role,{session:id})}
+      if(event.type==='reasoning'&&event.part?.text)tell(who,event.part.text,{kind:'thought',max:400})
+      if(event.type==='text'&&event.part?.text)text+=event.part.text
+      const error=event.error?.data?.message||event.error?.message
+      if(event.type==='error')problem=error||'Provider error'
+      // Waiting for a refill does not help. Stop at once and say why.
+      if(event.type==='retry'){
+        if(/"?1113"?|余额|insufficient|credit|balance|spend limit|quota|billing/i.test(JSON.stringify(event.error||''))){problem='The account of '+profile.model.split('#')[0]+' has no credit left ('+error+')';c.stop?.()}
+        else tell(who,'The model service is busy. Attempt '+event.attempt)
+      }
+    }
+  })
   let r
   try{r=await output(c,(profile.modelSeconds||900)*1000)}catch(e){throw fail(e.message)}finally{fs.rmSync(inputPath,{force:true})}
-  let text='',id,problem=''
-  for(const line of r.stdout.split('\n')){
-    if(!line.startsWith('{'))continue
-    const event=JSON.parse(line)
-    id=event.sessionID||id
-    if(event.type==='text')text+=event.part.text
-    if(event.type==='error')problem=event.error?.data?.message||event.error?.message||'Provider error'
-  }
   if(id)state.sessions.push({role,id})
   if(ending)throw Error('Cancelled')
-  if(r.code||!text)throw fail((problem||r.stderr||'No model output').slice(0,280))
+  if(r.code||!text)throw fail((problem||r.stderr||'No model output').slice(0,400))
   const start=text.indexOf('{'),end=text.lastIndexOf('}')
   let obj
   try{obj=JSON.parse(text.slice(start,end+1))}catch{throw Error('Invalid JSON from '+role)}
   save(run+'/'+n+'-'+role+'.json',obj)
-  const line=fromReply(role,obj)
-  if(line)tell(...line)
+  const said=[fromReply(role,obj)].flat(1),rows=Array.isArray(said[0])?said:said.length?[said]:[]
+  for(const row of rows)if(row)tell(...row)
+  floor.agent(role,{state:'done',text:rows.at(-1)?.[1]?.slice(0,240)||'Answered'})
   return obj
 }
 function processFor(folder,argv){
@@ -189,7 +212,9 @@ async function deliver(delivery,env){
     const fingerprint=print(shot(delivery.tree,null))
     settle({lastRun:run,checked:fingerprint,suite:state.suite})
     note(phase,detail,{commit:delivery.head()})
-    tell('Team','Committed the fix to '+delivery.store().branch)
+    tell('Shipper','Committed to '+delivery.store().branch)
+    const id=state.task?.id??floor.get().item?.id
+    if(id)change(root,b=>{const i=b.items.find(x=>x.id===id);if(i)Object.assign(i,{commit:delivery.head(),branch:delivery.store().branch})})
   }
   const inspectTree=async()=>{
     const merged=run+'/merged'
@@ -221,12 +246,15 @@ async function deliver(delivery,env){
   }
   await sync()
   const asked=fs.existsSync(root+'/finish.json'),pending=delivery.pending()
-  // The list is done when nothing is queued and two rounds in a row fixed nothing.
-  const done=phase!=='Blocked'&&!team().queue?.length&&(team().quiet||0)>=2
-  if(pending&&(asked||done||delivery.store().waiting)){
+  const committed=load(root).items.filter(i=>['ready','verified'].includes(i.status))
+  // Fixes ship by themselves. A feature waits until a person approves it.
+  const waiting=committed.some(i=>i.status==='ready')
+  if(pending&&(asked||!waiting)){
     for(let i=0;i<5;i++){
       note('Finishing','Final check of '+pending+' verified '+(pending===1?'change':'changes')+' before merging into '+delivery.store().target)
-      const found=await inspectTree(),problem=broken(found),head=delivery.head()
+      const head=delivery.head(),same=team().checked===print(shot(delivery.tree,null))
+      // The same tree has just passed every check.
+      const found=same?{kept:[],failed:[],suite:{}}:await inspectTree(),problem=broken(found)
       if(problem){
         const t=team();retire(t,found.kept,found.failed);t.checked=undefined;save(file,t)
         note('Blocked','The final check failed, so nothing was merged. '+problem.slice(0,300));break
@@ -234,11 +262,16 @@ async function deliver(delivery,env){
       const result=delivery.finish(head)
       if(result.retry){await sync();continue}
       fs.rmSync(root+'/finish.json',{force:true})
-      if(result.merged){event(root,'merged',{target:result.target,commits:pending});note('Merged',pending+' verified '+(pending===1?'change is':'changes are')+' now in your local '+result.target+'. Nothing was pushed.',{merged:result})}
+      if(result.merged){
+        change(root,b=>{for(const i of b.items)if(['ready','verified'].includes(i.status))Object.assign(i,{status:'shipped',target:result.target,shipped:Date.now()})})
+        floor.agent('shipper',{state:'done',text:'Merged into '+result.target})
+        event(root,'merged',{target:result.target,commits:pending});note('Merged',pending+' verified '+(pending===1?'change is':'changes are')+' now in your local '+result.target+'. Nothing was pushed.',{merged:result})
+      }
       else note(phase,detail+' '+result.waiting)
       break
     }
-  }else if(asked&&!pending)fs.rmSync(root+'/finish.json',{force:true})
+  }else if(pending&&waiting)tell('Shipper',committed.filter(i=>i.status==='ready').map(i=>'#'+i.id+' '+i.title).join(', ')+' '+(committed.length>1?'and the work after it wait':'waits')+' for your Ship')
+  else if(asked&&!pending)fs.rmSync(root+'/finish.json',{force:true})
   if(!['Merged','Blocked',phase].includes(state.phase))note(phase,detail)
 }
 async function cycle(){
@@ -273,146 +306,23 @@ async function cycle(){
     }
     throw Error('Set route for static HTML, serve for a web server, or command for a CLI in '+root+'/profile.json')
   }
-  if(engineering){
+  {
     if(web)browser=await chromium.launch()
     const execute=(cwd,args)=>output(restricted(cwd,args))
     const current=()=>!ending&&control().epoch===epoch
     const viewer=()=>Date.now()-(control().viewer||0)<12000
-    const env={root,dir:origin,profile,base,files,fingerprint,run,browser,note,tell,ask,existing,onCopy,processFor,execute,live:!once&&web,current,viewer,pool,carry:!!delivery}
+    floor.begin()
+    const env={onItem:plan=>{floor.item(plan);floor.phase('Planning')},step,root,dir:origin,profile,base,files,fingerprint,run,browser,note,tell,ask,existing,onCopy,processFor,execute,live:!once&&web,current,viewer,pool,carry:!!delivery}
     let failure
     try{await engineer(env)}catch(e){failure=e;if(ending||e.provider||!current())throw e;note('Blocked',e.message)}
     if(delivery)await deliver(delivery,env)
     if(failure)console.error(new Date(),failure.stack)
     return
   }
-  if(!web)state.channel='Local command · browser N/A'
-  let view
-  // Large applications stay warm in the pool. Small ones start fresh each time.
-  const visit=async(source,stage,fn)=>{
-    if(pool){
-      const h=await host(source,profile,stage,processFor,await pool.backend(source===base?'stable':'work',source))
-      try{return await fn(h)}finally{h.close()}
-    }
-    return onCopy(source,'replay',async folder=>{
-      const h=await host(folder,profile,stage,processFor)
-      try{return await fn(h)}finally{h.close()}
-    })
-  }
-  if(web){
-    browser=await chromium.launch()
-    view=await visit(base,null,h=>chromiumRun(browser,h,null,run+'/initial.png'))
-  }
-  const sources=context(base,files,profile.focus||view?.title||'')
-  note('Coordinator','Choosing an uncovered journey')
-  const checkpoint=root+'/checkpoint.json'
-  const saved=read(checkpoint)
-  const resume=!once&&saved.baseline===fingerprint&&saved.profile===hash(JSON.stringify(profile))
-  const plan=resume?saved.plan:await ask('coordinator','Return {"journey":"...","reason":"...","next":"...","covered":false}. Start with the highest priority explicitly documented failure scenario. Avoid repeating previous cases. Every journey must serve the user focus. When documented scenarios are done, look deeper at error recovery, unusual input, keyboard use and reloads. Set covered true only if nothing meaningful remains.',{focus:profile.focus,view,history,sources})
-  note('Designer',plan.journey,{next:plan.next,reason:plan.reason})
-  if(plan.covered&&history.length){note('Covered','Waiting for source changes');return}
-  const schema=web?'Each test is {"title":"...","steps":[{"op":"fill","selector":"#name","value":"sample"}]}. Assertions use the same schema, e.g. {"op":"value","selector":"#name","value":"sample"} or {"op":"text","selector":"#msg","value":"OK"}. Use unique CSS selectors. Operations: fill/select (string value), click/check/uncheck/enter, assertions text (exact), contains, value (exact, including empty), visible/hidden, enabled/disabled, checked/unchecked and fits. At most 24 steps. Include at least one assertion on the outcome after interaction. Each test starts with fresh state. Do not navigate or submit externally.':'Each test is {"title":"...","input":"a single CLI argument","expected":"exact trimmed stdout","exit":0}. Use the documented interface.'
-  const [tests,visual]=resume?[saved.tests,saved.visual]:await Promise.all([
-    ask('designer','Return {"primary":TEST,"adjacent":TEST}. '+schema+' Primary reproduces the journey. Adjacent is a different negative/control test expected to pass even before the fix.',{plan,sources,view}),
-    web?ask('visual','Describe the visible heading and controls. Return {"observed":"...","issues":["..."],"usable":true} based on this image. If no image received set usable false.',{},run+'/initial.png'):null
-  ])
-  if(web&&(visual?.usable!==true||typeof visual.observed!=='string'||!visual.observed))throw Error('Image review unavailable')
-  state.visual=visual
-  if(web){validate(tests.primary);validate(tests.adjacent)
-    if(JSON.stringify(tests.primary.steps)===JSON.stringify(tests.adjacent.steps))throw Error('Duplicate control case')
-  }
-  else for(const t of [tests.primary,tests.adjacent]){
-    if(typeof t.input!=='string'||t.input.startsWith('-')||t.input.length>300||typeof t.expected!=='string'||!Number.isInteger(t.exit))throw Error('Invalid CLI test')
-  }
-  const key=hash(JSON.stringify(web?tests.primary.steps.map(s=>[s.op,s.selector]):tests.primary.input))
-  if(history.some(h=>h.key===key)){
-    const repeated=history.slice(-2).filter(h=>h.outcome==='duplicate').length
-    record('duplicate')
-    note(repeated>=1?'Covered':'Skipped','Duplicate test suppressed')
-    return
-  }
-  if(!once&&!ending&&control().epoch===epoch)save(checkpoint,{baseline:fingerprint,tests,plan,visual,profile:hash(JSON.stringify(profile))})
-  const frozen=JSON.stringify(tests)
-  state.testHash=hash(frozen)
-  save(run+'/test.json',tests)
-  function record(outcome){
-    fs.rmSync(checkpoint,{force:true})
-    const h=read(root+'/history.json',[])
-    h.push({baseline:fingerprint,key,title:tests.primary.title,outcome,next:state.next,visualIssues:visual?.issues,files:state.files,run})
-    save(root+'/history.json',h.slice(-120))
-  }
-  const play=async(source,label,test,desktop=false)=>{
-    note('Running',label+' · '+test.title)
-    const image=run+'/'+label+'.png'
-    const result=!web?await onCopy(source,'replay',async folder=>{
-      const r=await output(restricted(folder,[...profile.command,test.input]))
-      return {ok:r.code===test.exit&&r.stdout.trim()===test.expected,exit:r.code,actual:r.stdout.trim().slice(0,500)}
-    }):await visit(source,desktop?test:null,async h=>{
-      if(!desktop)return chromiumRun(browser,h,test,image)
-      try{
-        const liveResult=await desktopRun(root,h,image,note,{patient:profile.requireFocus===true})
-        if(liveResult.mirror)state.channel='Live browser · Chromium evidence'
-        return liveResult
-      }catch(e){
-        if(!/^Desktop|^Missing Desktop/.test(e.message))throw e
-        state.channel='Chromium · Desktop tab unavailable'
-        return {...await chromiumRun(browser,h,test,image),mirror:true}
-      }
-    })
-    state.results.push({label,...result})
-    save(run+'/results.json',state.results)
-    if(result.invalid)throw Error(result.invalid)
-    return result
-  }
-  const live=web&&!once&&Date.now()-(control().viewer||0)<12000
-  const red=await play(base,'before',tests.primary,live)
-  const repeat=await play(base,'reproduce',tests.primary)
-  if(red.mirror)fs.copyFileSync(run+'/reproduce.png',run+'/before.png')
-  if(red.ok!==repeat.ok||red.at!==repeat.at)throw Error('Non-reproducible failure or browser mismatch')
-  const controlResult=await play(base,'control',tests.adjacent)
-  if(!controlResult.ok)throw Error('Adjacent test also fails on baseline')
-  state.suite=await existing(base)
-  if(state.suite.status==='failed')throw Error('Existing suite fails on baseline')
-  if(red.ok){record('passed');note('Passed',tests.primary.title);return}
-  if(!web&&red.exit===null)throw Error('Command crashed')
-  let previous=''
-  for(let n=1;n<=2;n++){
-    note('Fixer','Attempt '+n+' of 2 · '+tests.primary.title)
-    const relevant=context(base,files,plan.journey+' '+tests.primary.title)
-    const fix=await ask('fixer','Return {"cause":"...","edits":[{"file":"relative path","find":"exact unique old source substring","replace":"replacement"}]}. Only edit listed product source. Preserve existing behavior beyond the defect. Escape JSON newlines. If no supported fix, return empty edits.',{tests,red,previous,sources:relevant,editable:Object.keys(relevant.excerpt).filter(editable)})
-    const candidate=run+'/candidate'
-    fs.rmSync(candidate,{force:true,recursive:true})
-    copy(base,'candidate')
-    let diff
-    try{applyEdits(candidate,files,fix.edits);diff=patch(run,fix.edits)}catch(e){previous=e.message;continue}
-    const a=await play(candidate,'after-'+n,tests.primary,live)
-    const b=await play(candidate,'repeat-'+n,tests.primary)
-    if(a.mirror)fs.copyFileSync(run+'/repeat-'+n+'.png',run+'/after-'+n+'.png')
-    const other=await play(candidate,'adjacent-'+n,tests.adjacent)
-    const suite=await existing(candidate)
-    if(!a.ok||!b.ok||!other.ok||a.errors>repeat.errors||b.errors>repeat.errors||other.errors>controlResult.errors||suite.status==='failed'){
-      previous=JSON.stringify({a,b,other,suite});continue
-    }
-    note('Verifier','Checking frozen assertions and patch scope',{suite})
-    const review=await ask('verifier','Return {"accept":true,"reason":"...","next":"..."}. Require that unchanged primary fails before and passes twice after, adjacent passes, and the diff addresses a genuine requirement. Check the post-fix image if provided. A missing optional project suite is not itself a defect.',{plan,tests,red,repeat,controlResult,a,b,other,diff,suite,visual,requirements:sources.excerpt['README.md']},web?run+'/after-'+n+'.png':null)
-    if(review.accept!==true){previous=review.reason;continue}
-    if(JSON.stringify(read(run+'/test.json'))!==frozen)throw Error('Regression test changed')
-    if(print(shot(dir,null))!==fingerprint)throw Error('Source changed during verification. Patch is stale.')
-    if(control().epoch!==epoch)throw Error('Cancelled')
-    state.patchHash=hash(diff)
-    state.files=[...new Set(fix.edits.map(e=>e.file))]
-    state.overlaps=history.filter(h=>h.files?.some(f=>state.files.includes(f))).map(h=>h.run)
-    fs.renameSync(run+'/proposal.diff',run+'/verified.patch')
-    state.next=review.next||plan.next;state.patch=run+'/verified.patch';state.cause=fix.cause
-    record('verified')
-    note('Verified',review.reason)
-    return
-  }
-  record('blocked')
-  throw Error('No verified change after two attempts. '+String(previous).slice(0,300))
 }
 let idle=0,outage=''
-tell('Team','Starting. Focus: '+(profile.focus||'none'))
-tell('Team','Preparing a private copy of the project. A large project needs a minute or two before the first test.')
+tell('Factory','Starting. Goal: '+(profile.focus||'none'))
+tell('Factory','Preparing a private copy of the project. A large project needs a minute or two before the first test.')
 try{
   do{
     const before=calls
@@ -440,7 +350,8 @@ try{
     if(pause){
       const until=Date.now()+pause*1000
       note(state.phase,state.detail,{nextRun:new Date(until).toISOString()})
-      while(!ending&&Date.now()<until)await wait(Math.min(1000,Math.max(1,until-Date.now())))
+      // New work or a Ship request ends an idle wait. An outage does not.
+      while(!ending&&Date.now()<until&&(provider||!queued(load(root)).length&&!fs.existsSync(root+'/finish.json')))await wait(Math.min(1000,Math.max(1,until-Date.now())))
     }
   }while(!ending)
 }finally{cleanup()}

@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import {home,read} from '../state.mjs'
 const cwd=fs.realpathSync(process.argv[2]),out=process.argv[3]
 if(!fs.readFileSync(cwd+'/README.md','utf8').startsWith('# Studio · Print estimate'))throw Error('Use the print estimate fixture')
-const qa=(...args)=>JSON.parse(execFileSync('oc-qa',args,{cwd,encoding:'utf8'}))
+const qa=(...args)=>JSON.parse(execFileSync('oc-factory',args,{cwd,encoding:'utf8'}))
 const state=()=>read(home(cwd)+'/status.json')
 const prior=qa('status')
 assert.equal(prior.live,false)

@@ -30,7 +30,7 @@ export function openDelivery({root,dir,profile}){
   function target(){
     if(profile.target)return profile.target
     const name=git(dir,['symbolic-ref','--quiet','--short','HEAD'],{ok:[0,1]}).out.trim()
-    if(name&&!name.startsWith('continuous-qa/'))return name
+    if(name&&!name.startsWith('factory/'))return name
     for(const b of ['main','master'])if(!git(dir,['rev-parse','--verify','--quiet','refs/heads/'+b],{ok:[0,1]}).code)return b
     throw Error('Check out the branch that should receive the verified fixes')
   }
@@ -38,7 +38,7 @@ export function openDelivery({root,dir,profile}){
   function begin(){
     const to=target()
     let n=1,branch
-    do branch='continuous-qa/'+slug(profile.focus)+(n>1?'-'+n:'');while(branchExists(branch)&&n++)
+    do branch='factory/'+slug(profile.focus)+(n>1?'-'+n:'');while(branchExists(branch)&&n++)
     if(fs.existsSync(tree+'/.git'))git(tree,['switch','--quiet','-c',branch,to])
     else{git(dir,['worktree','prune']);git(dir,['worktree','add','--quiet','-b',branch,tree,to])}
     put({branch,target:to,focus:profile.focus,commits:0,waiting:undefined})
@@ -52,7 +52,7 @@ export function openDelivery({root,dir,profile}){
       git(tree,['merge','--abort'],{ok:[0,1,128]})
       git(tree,['reset','--hard','--quiet']);git(tree,['clean','-fdq'])
       if(line(tree,'branch','--show-current')!==s.branch)git(tree,['switch','--quiet',s.branch])
-      if(!pending()&&(s.focus!==profile.focus||s.target!==target()))begin()
+      if(!pending()&&(s.focus!==profile.focus||s.target!==target()||!s.branch.startsWith('factory/')))begin()
     }
     return tree
   }
@@ -61,7 +61,7 @@ export function openDelivery({root,dir,profile}){
   function commit(message,files){
     git(tree,['add','--',...files])
     if(!git(tree,['diff','--cached','--quiet'],{ok:[0,1]}).code)return null
-    git(tree,['commit','--quiet','--no-verify','--author','Continuous QA <continuous-qa@localhost>','-F','-'],{input:message})
+    git(tree,['commit','--quiet','--no-verify','--author','Software Factory <software-factory@localhost>','-F','-'],{input:message})
     put({commits:(store().commits||0)+1})
     return tip('refs/heads/'+store().branch)
   }
@@ -111,7 +111,7 @@ export function openDelivery({root,dir,profile}){
           }
           if(!shareable(f,text)){dropped.push(f);git(tree,['checkout','--theirs','--',f]);git(tree,['add','--',f]);continue}
           note('Resolving conflict',f+' · '+list.length+(list.length>1?' overlaps':' overlap'))
-          const reply=await ask('fixer','Two correct changes overlap in one file. Return {"blocks":[{"id":0,"text":"complete replacement for that block"}],"reason":"..."} with one entry per block. "current" is the newest project code and must keep its behavior. "fix" contains a verified repair described in verifiedFixes. Combine both intentions. Text replaces the block between before and after exactly, so do not repeat those lines. No conflict markers.',{file:f,verifiedFixes:log,blocks:list.map(({id,fix,original,current,before,after})=>({id,fix,original,current,before,after})),feedback})
+          const reply=await ask('builder','Two correct changes overlap in one file. Return {"blocks":[{"id":0,"text":"complete replacement for that block"}],"reason":"..."} with one entry per block. "current" is the newest project code and must keep its behavior. "fix" contains a verified repair described in verifiedFixes. Combine both intentions. Text replaces the block between before and after exactly, so do not repeat those lines. No conflict markers.',{file:f,verifiedFixes:log,blocks:list.map(({id,fix,original,current,before,after})=>({id,fix,original,current,before,after})),feedback})
           const by=new Map((Array.isArray(reply.blocks)?reply.blocks:[]).map(b=>[b.id,b.text]))
           if(list.some(b=>typeof by.get(b.id)!=='string'))throw Error('Return every conflict block in '+f)
           const result=fill(text,list,b=>{const x=by.get(b.id);return x&&!x.endsWith('\n')?x+'\n':x})
@@ -119,7 +119,7 @@ export function openDelivery({root,dir,profile}){
           fs.writeFileSync(at,result);git(tree,['add','--',f])
         }
         const failed=await check(tree,{conflicts:files,dropped,last})
-        git(tree,['commit','--quiet','--no-verify','--author','Continuous QA <continuous-qa@localhost>','-m','Merge '+s.target+' into '+s.branch+(files.length?'\n\nResolved overlapping changes in '+files.join(', '):'')])
+        git(tree,['commit','--quiet','--no-verify','--author','Software Factory <software-factory@localhost>','-m','Merge '+s.target+' into '+s.branch+(files.length?'\n\nResolved overlapping changes in '+files.join(', '):'')])
         return {changed:true,conflicts:files,dropped,failed}
       }catch(e){
         git(tree,['merge','--abort'],{ok:[0,1,128]});git(tree,['reset','--hard','--quiet',original])
@@ -142,7 +142,7 @@ export function openDelivery({root,dir,profile}){
         const waiting='Fixes are ready on '+s.branch+'. Uncommitted edits in '+holder+' overlap them. Commit those edits and the merge retries by itself.'
         put({waiting});return {merged:false,waiting}
       }
-    }else git(dir,['update-ref','-m','Continuous QA verified merge','refs/heads/'+s.target,checked,from])
+    }else git(dir,['update-ref','-m','Software Factory verified merge','refs/heads/'+s.target,checked,from])
     const done={utc:new Date().toISOString(),branch:s.branch,target:s.target,from,to:checked,commits:s.commits}
     put({waiting:undefined,merges:[...(s.merges||[]),done].slice(-30)})
     begin()

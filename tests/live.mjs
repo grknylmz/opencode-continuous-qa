@@ -7,7 +7,7 @@ import {home,read} from '../state.mjs'
 const cwd=fs.realpathSync(process.argv[2])
 const model=process.argv[3]
 if(!model||!fs.existsSync(cwd+'/index.html'))throw Error('Use a dummy web fixture and model')
-const qa=(...args)=>JSON.parse(execFileSync('oc-qa',args,{cwd,encoding:'utf8'}))
+const qa=(...args)=>JSON.parse(execFileSync('oc-factory',args,{cwd,encoding:'utf8'}))
 const state=()=>read(home(cwd)+'/status.json')
 async function until(test,label,max=90000){
   const end=Date.now()+max

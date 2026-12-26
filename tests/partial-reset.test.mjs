@@ -29,10 +29,10 @@ test('two complementary proposals for one reset must satisfy both locked asserti
   save(root+'/team.json',{baseline:fingerprint,config:signature({}),round:1,files:[],history:[],tests:[adjacent]})
   let edits=0,phase
   const ask=async(role,task,input)=>{
-    if(role==='coordinator')return {journey:primary.title,files:['reset.js']}
+    if(role==='scout')return {items:[{journey:primary.title,files:['reset.js'],kind:'bug'}]}
     if(role==='designer')return {primary,adjacent:broken}
-    if(role==='visual')return {imageReceived:true,observed:'Print form'}
-    if(role==='fixer'){
+    if(role==='inspector')return {imageReceived:true,observed:'Print form'}
+    if(role==='builder'){
       const change=edits++===0?{find:"quantity.value = '0';",replace:"quantity.value = '1';"}:{find:"total.textContent = '€0';",replace:"total.textContent = '€12';"}
       return {cause:'Restore the initial form',edits:[{file:'reset.js',...change}]}
     }

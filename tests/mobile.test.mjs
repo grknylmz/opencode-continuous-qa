@@ -26,8 +26,8 @@ test('mobile layout uses measured overflow and saved behavior, independent of de
   const agents=[]
   const ask=async(role,task,input)=>{
     agents.push(role)
-    if(role==='coordinator')return {journey:'Load page at 390px viewport width and check for horizontal scrolling'}
-    if(role==='visual')return {imageReceived:true,observed:'The form extends past the right edge'}
+    if(role==='scout')return {items:[]}
+    if(role==='inspector')return {imageReceived:true,observed:'The form extends past the right edge'}
     if(role==='ux')return {cause:'Fixed width',edits:[{file:'style.css',find:'width: 540px;',replace:'width: 540px; max-width: 100%;'}]}
     if(role==='verifier'){
       assert.equal(input.finalMetrics.metrics.overflowPixels,0)
@@ -41,7 +41,7 @@ test('mobile layout uses measured overflow and saved behavior, independent of de
     note:name=>{phase=name},existing:async()=>({status:'not configured'}),
     onCopy:(src,label,fn)=>fn(src),current:()=>true})
   assert.equal(phase,'Verified')
-  assert.deepEqual(agents,['coordinator','visual','ux','verifier'])
+  assert.deepEqual(agents,['scout','inspector','ux','verifier'])
   assert.deepEqual(read(run+'/test.json'),tests)
   assert.equal(read(run+'/proof.json')[0].without.overflowPixels,150)
   assert.deepEqual(snapshot(dir,null),files)

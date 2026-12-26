@@ -13,11 +13,11 @@ printf '#!/bin/sh\nexit 1\n' > "$HOME/bin/opencode"
 chmod +x "$HOME/bin/opencode"
 export PATH="$HOME/bin:$PATH"
 config="$HOME/.config/opencode/opencode.json"
-base="$HOME/.local/share/continuous-qa"
+base="$HOME/.local/share/software-factory"
 ./install.sh
-test -x "$HOME/.local/bin/oc-qa"
-test -x "$base/plugin/qa-team"
-test -f "$base/actors/.opencode/agents/qa-fixer.md"
+test -x "$HOME/.local/bin/oc-factory"
+test -x "$base/plugin/factory-stream"
+test -f "$base/actors/.opencode/agents/factory-builder.md"
 node --input-type=module - "$base/plugin" <<'JS'
 import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
@@ -30,7 +30,7 @@ save(root+'/profile.json',{runSeconds:60,keepRuns:1,model:'test/model',focus:'de
 save(root+'/control.json',{mode:'sprint',epoch:'install'})
 execFileSync(process.execPath,[f+'/worker.mjs',demo,'install'],{timeout:60000})
 assert.equal(read(root+'/control.json').mode,'complete')
-assert.match(read(root+'/status.json').detail,/^coordinator: /)
+assert.match(read(root+'/status.json').detail,/^scout: /)
 await import(pathToFileURL(f+'/replay.mjs'))
 const {dashboard}=await import(pathToFileURL(f+'/dashboard.mjs'))
 const panel=await dashboard(process.cwd(),'test/model')
@@ -43,7 +43,7 @@ const b=await chromium.launch()
 await b.close()
 JS
 ./install.sh --uninstall
-test ! -L "$HOME/.local/bin/oc-qa"
+test ! -L "$HOME/.local/bin/oc-factory"
 printf '%s\n' '{"plugins":["existing"],"providers":{"example":{}}}' > "$config"
 mkdir -p "$base/projects/example"
 echo unchanged > "$base/projects/example/verified.patch"

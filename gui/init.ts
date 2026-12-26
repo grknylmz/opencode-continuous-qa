@@ -10,7 +10,7 @@ export default plugin.defineWindow(ctx=>{
     return m?.providerId&&m.modelId ? m.providerId+"/"+m.modelId+(m.variant?"#"+m.variant:"") : ""
   }
   async function send(directory:string,action:string,extra:any={}){
-    const res=await server.RpcAsync("continuous-qa","control",{data:JSON.stringify({action,owner,...extra})},{directory,server:"local",timeout:10})
+    const res=await server.RpcAsync("software-factory","control",{data:JSON.stringify({action,owner,...extra})},{directory,server:"local",timeout:10})
     if(!res.ok)throw Error(res.text||"QA server unavailable")
     const v=res.json?.output??res.json
     const data=JSON.parse(v.data)
@@ -67,14 +67,14 @@ export default plugin.defineWindow(ctx=>{
   const line=(t:string)=>ui.text(t,{wrap:true,size:13})
   const btn=(text:string,op:string,disabled=false)=>ui.button({text,disabled,variant:op==="dashboard"?"primary":"outline",onPress:()=>poll(op)})
   const panel=ctx.AddPanel({
-    id:"main",title:"Continuous QA",width:410,description:"Live testing and verified patches",
+    id:"main",title:"Software Factory",width:410,description:"Live testing and verified patches",
     onFocus:()=>{void poll()},
     render:(_v,props)=>{
-      if(sessions.Routed()?.serverId!=="local")return line("Open a local project session to use Continuous QA.")
+      if(sessions.Routed()?.serverId!=="local")return line("Open a local project session to use Software Factory.")
       const s=dir===props.directory?state:{}
       const on=s.mode==="desktop"||s.mode==="team", results:any[]=s.results||[]
       return ui.col({pad:18,gap:12,scrollY:true},[
-        ui.text("Continuous QA",{weight:"semibold",size:19}),
+        ui.text("Software Factory",{weight:"semibold",size:19}),
         muted(props.directory),
         ui.row({gap:6,wrap:true},[btn(on?"Open dashboard":"Set focus and start","dashboard"),btn("Finish and merge","finish",s.mode!=="team"||!s.delivery?.commits),btn("Pause","pause",!on),btn("Resume","resume",s.mode!=="paused"),btn("Stop","stop",!on&&s.mode!=="paused")]),
         muted(on?"Running with "+s.model:"Uses this session's model"+(model()?", "+model():"")+", for source excerpts and screenshots. No limit on model calls."),
@@ -99,7 +99,7 @@ export default plugin.defineWindow(ctx=>{
       ])
     }
   })
-  ctx.AddCommand({id:"open",title:"Continuous QA",slash:{name:"qa"},run:()=>ctx.GetService("Layout").OpenPanel("main")})
+  ctx.AddCommand({id:"open",title:"Software Factory",slash:{name:"qa"},run:()=>ctx.GetService("Layout").OpenPanel("main")})
   sessions.RoutedChanged.Connect(()=>{void poll()})
   ctx.GetService("Composer").Submitted.Connect(()=>{void reportModel()})
   sessions.RoutedChanged.Connect(()=>{void reportModel()})

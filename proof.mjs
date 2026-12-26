@@ -34,7 +34,7 @@ export async function prove({role,run,parent,trial,edits,first,suiteFailed,basel
     try{
       if(src!==parent){fs.cpSync(trial,src,{recursive:true});chunk.restore(src)}
       const record={file:chunk.file,line:chunk.line}
-      if(role==='fixer'){
+      if(role==='builder'){
         let result
         // Leaving out an import or a helper can stop the whole page. That also
         // shows the region is needed, unless the environment itself failed.
