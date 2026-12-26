@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {hash,save} from './state.mjs'
-import {host,validate,chromiumRun,desktopRun} from './web.mjs'
+import {host,validate,chromiumRun,desktopRun,viewports} from './web.mjs'
 import {architecture,audit} from './metrics.mjs'
 
 export function restore(source,target,expected,name='verified.patch'){
@@ -138,9 +138,11 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
   // screen sizes. A start page alone says nothing about a feature.
   async function showcase(src,test,at){
     if(!browser||!test.steps||!Number.isInteger(at))return {images:[],evidence:[]}
-    const next=test.steps.findIndex((s,i)=>i>at&&!['text','value','visible','hidden','checked','unchecked','enabled','disabled','contains','fits','url'].includes(s.op))
+    // A test can look at the new control before it uses it.
+    const acts=(s,i)=>i>=at&&!['text','value','visible','hidden','checked','unchecked','enabled','disabled','contains','fits','url','remember'].includes(s.op)
+    const use=test.steps.findIndex(acts),next=use<0?-1:test.steps.findIndex((s,i)=>i>use&&acts(s,i))
     const images=[],evidence=[]
-    for(const [screen,viewport] of [['desktop',undefined],['phone',{width:390,height:844}]]){
+    for(const [screen,viewport] of Object.entries(viewports)){
       const end=run+'/feature-'+screen+'-end.png',shots={[at]:{path:run+'/feature-'+screen+'-before-use.png'}}
       if(next>0)shots[next]={path:run+'/feature-'+screen+'-after-use.png'}
       let r
@@ -148,7 +150,7 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
       const taken=Object.values(shots).filter(s=>s.taken)
       for(const s of taken){images.push(s.path);evidence.push({image:images.length,screen,shows:s===shots[at]?'just before the feature is first used':'right after the feature was used',scrollsSideways:s.scrollsSideways})}
       if(next<0||!r.ok){images.push(end);evidence.push({image:images.length,screen,shows:r.ok?'the end of the test':'where the test stopped'})}
-      evidence.push({screen,wholeTestPassed:r.ok===true,...(r.ok?{}:{stoppedAt:test.steps[r.at],problem:r.invalid})})
+      evidence.push({screen,testWrittenFor:test.viewport||'desktop',wholeTestPassed:r.ok===true,...(r.ok?{}:{stoppedAt:test.steps[r.at],problem:r.invalid})})
     }
     return {images:images.filter(f=>fs.existsSync(f)),evidence}
   }

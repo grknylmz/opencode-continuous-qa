@@ -99,6 +99,11 @@ export async function replayPatch(dir,folder){
       }
       await lab.verify(target,tests,'check')
       await lab.verify(target,tests,'repeat')
+      if(feature){
+        const shown=await lab.showcase(target,tests[0],read(source+'/proof.json')[0].before.at)
+        for(const f of shown.images)fs.copyFileSync(f,source+'/'+f.split('/').at(-1))
+        console.error('Screenshots of the feature in use: '+source)
+      }
       if(p.test)for(let i=0;i<2;i++)if(await onCopy(target,'suite',async cwd=>!(await suite(cwd))))throw Error('Project tests failed')
       console.log(JSON.stringify({verified:true,generatedCases:tests.length,repetitions:2,suite:p.test?'passed':'not configured',gains,before:before.metrics,after:after.metrics},null,2))
       return
