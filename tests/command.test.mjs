@@ -19,8 +19,8 @@ test('one command starts the team, repeats safely, changes focus and never stops
   save(plugin+'/runtime.json',{node:process.execPath,cli:'/usr/bin/false'})
   const up=async()=>{for(let i=0;i<100&&!inspect(app).live;i++)await wait(50);assert.ok(inspect(app).live)}
   const go=x=>startTeam(app,{owner:'desktop:1',...x})
-  await assert.rejects(go({model:'a/b',focus:' '}),/focus on/)
-  assert.match(describeTeam(app),/No team/)
+  await assert.rejects(go({model:'a/b',focus:' '}),/Add a goal/)
+  assert.match(describeTeam(app),/not been started/)
   try{
     assert.equal((await go({model:'a/b#low',focus:'chat'})).result,'started');await up()
     assert.equal((await go({model:'a/b#low',focus:'chat'})).result,'running')
@@ -28,11 +28,11 @@ test('one command starts the team, repeats safely, changes focus and never stops
     assert.equal(inspect(app).mode,'team')
     assert.equal((await go({model:'a/c',focus:'workspaces'})).result,'restarted');await up()
     assert.equal(inspect(app).focus,'workspaces');assert.equal(inspect(app).model,'a/c')
-    assert.match(describeTeam(app),/Focus: workspaces/)
+    assert.match(describeTeam(app),/Goal: workspaces/)
     control(app,{action:'pause'});for(let i=0;i<100&&inspect(app).live;i++)await wait(100)
     assert.equal((await go({})).result,'resumed');await up()
   }finally{control(app,{action:'stop'});for(let i=0;i<100&&inspect(app).live;i++)await wait(100)}
-  assert.match(describeTeam(app),/Team: stopped/)
+  assert.match(describeTeam(app),/Factory: stopped/)
 })
 
 test('a model picked in the window is found before the session stores it, and nothing is guessed',async()=>{

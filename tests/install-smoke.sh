@@ -33,10 +33,10 @@ assert.equal(read(root+'/control.json').mode,'complete')
 assert.match(read(root+'/status.json').detail,/^scout: /)
 await import(pathToFileURL(f+'/replay.mjs'))
 const {dashboard}=await import(pathToFileURL(f+'/dashboard.mjs'))
-const panel=await dashboard(process.cwd(),'test/model')
+const panel=await dashboard(process.cwd())
 try{
   const res=await fetch(panel.url)
-  assert.match(await res.text(),/Start team/)
+  assert.match(await res.text(),/Software Factory/)
 }finally{panel.close()}
 const {chromium}=await import(pathToFileURL(f+'/node_modules/playwright/index.mjs'))
 const b=await chromium.launch()
@@ -53,6 +53,18 @@ node - "$config" "$base/plugin" <<'JS'
 const assert=require('node:assert/strict')
 const cfg=require(process.argv[2])
 assert.deepEqual(cfg,{plugins:['existing',process.argv[3]],providers:{example:{}}})
+JS
+# An installation from before the rename moves over with its projects.
+old="$HOME/.local/share/continuous-qa"
+mkdir -p "$old/plugin" "$old/projects/abc"
+printf '%s' "{\"run\":\"$old/projects/abc/runs/1\"}" > "$old/projects/abc/team.json"
+ln -s "$old/plugin/qa.mjs" "$HOME/.local/bin/oc-qa"
+node -e 'const fs=require("fs"),f=process.argv[1],c=JSON.parse(fs.readFileSync(f));c.plugins=["existing",process.argv[2]];fs.writeFileSync(f,JSON.stringify(c))' "$config" "$old/plugin"
+./install.sh
+test ! -e "$old/plugin"; test ! -L "$HOME/.local/bin/oc-qa"
+grep -q "$base/projects/abc/runs/1" "$base/projects/abc/team.json"
+node - "$config" "$base/plugin" <<'JS'
+require('node:assert/strict').deepEqual(require(process.argv[2]).plugins,['existing',process.argv[3]])
 JS
 ./install.sh --uninstall
 node - "$config" <<'JS'

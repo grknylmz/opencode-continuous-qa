@@ -125,6 +125,7 @@ function busyPorts(){
 }
 export function restricted(cwd,args,{env={},loopback=false}={}){
   if(!Array.isArray(args)||!args.length||!args.every(a=>typeof a==='string'))throw Error('Use an argv array in profile.json')
+  cwd=fs.realpathSync(cwd)
   // Short on purpose. Unix socket paths are limited to 104 bytes.
   const tmp=fs.mkdtempSync(fs.realpathSync(os.tmpdir())+'/q-')
   const quote=s=>JSON.stringify(s)

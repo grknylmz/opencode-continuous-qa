@@ -143,7 +143,9 @@ async function engineeringRound(env,state){
     frozen=JSON.stringify(tests)
     save(run+'/test.json',tests)
   }
-  if(suiteOnly){
+  // A failing project suite is its own reproduction.
+  if(suiteOnly||suiteFailed){
+    tests=team.tests.map(t=>({...t}))
     lockCases()
     note('Reproduce','Using the unchanged project suite',{next:plan.next})
   }else{
@@ -226,7 +228,7 @@ async function engineeringRound(env,state){
     }
     gather()
     const input={focus:profile.focus,task,assessment:measured,visual:role==='ux'?visual:undefined,history:team.history,sources:relevant,editable:allowed}
-    if(role==='builder')Object.assign(input,{plan:task,primary:tests[0],control:tests[1],failure:first,baselineSuite,repeatSuite})
+    if(role==='builder')Object.assign(input,{plan:task,...(suiteFailed?{}:{primary:tests[0],control:tests[1]}),failure:first,baselineSuite,repeatSuite})
     let previous,combined,requests=0
     for(let attempt=0;attempt<(feature?4:large?3:2)||combined;attempt++){
       const fix=combined||await ask(role,feature?building:lanes[role]+' Work on this task alone. Every changed region must be necessary to pass the primary test or directly improve a measured target. Separate independent concerns. '+proposal,{...input,previous},role==='ux'?run+'/before-mobile.png':role==='builder'&&browser?run+'/before.png':undefined)

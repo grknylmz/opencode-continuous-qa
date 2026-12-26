@@ -90,17 +90,19 @@ export function attach(root,session){
   save(root+'/chat.json',{session,since:Date.now()})
   save(root+'/stream.json',{cursor:seen})
 }
-export function due(root){
+// With the panel open, the chat only gets results.
+const wanted=(list,brief)=>brief?list.filter(e=>e.end||e.who==='Shipper'&&/waits? for your Ship/.test(e.text)):list
+export function due(root,brief=false){
   const chat=read(root+'/chat.json'),s=read(root+'/stream.json')
   // An unfinished round continues in the next block even while an agent is busy.
-  if(!chat.session||Date.now()-(s.beat||0)<5000||!s.open&&!entries(root,s.cursor||0).length)return
+  if(!chat.session||Date.now()-(s.beat||0)<5000||(brief||!s.open)&&!wanted(entries(root,s.cursor||0),brief).length)return
   return chat.session
 }
 const quote=s=>/^[\w@%+=:,./-]+$/.test(s)?s:"'"+s.replaceAll("'","'\\''")+"'"
-export const watchCommand=root=>quote(engine+'/factory-stream')+' '+path.basename(root).slice(0,8)
+export const watchCommand=(root,brief)=>quote(engine+'/factory-stream')+' '+path.basename(root).slice(0,8)+(brief?' results':'')
 // A block closes regularly, so its text shows even where only finished blocks
 // are rendered. `block` is the shortest time a block stays open.
-export async function watch(id,out=s=>process.stdout.write(s),{block=40000,alive=20000,poll=300}={}){
+export async function watch(id,out=s=>process.stdout.write(s),{block=40000,alive=20000,poll=300,brief=false}={}){
   const base=dataRoot+'/projects',name=fs.existsSync(base)&&fs.readdirSync(base).find(x=>/^[0-9a-f]{6,20}$/.test(id||'')&&x.startsWith(id))
   if(!name)throw Error('Unknown project')
   const root=base+'/'+name,chat=JSON.stringify(read(root+'/chat.json')),started=Date.now(),project=path.basename(read(root+'/profile.json').directory||'')
@@ -111,6 +113,11 @@ export async function watch(id,out=s=>process.stdout.write(s),{block=40000,alive
   for(;;){
     // Another chat took over.
     if(JSON.stringify(read(root+'/chat.json'))!==chat)return
+    if(brief){
+      const all=entries(root,cursor)
+      for(const e of wanted(all,true))line(e.at,'#'+(e.item||'-'),e.text)
+      cursor=all.at(-1)?.seq||cursor;keep({open:false});return
+    }
     for(const e of entries(root,cursor)){
       if(!printed&&!round||e.round&&e.round!==round)out('Software Factory · '+project+(e.round?' · round '+e.round:'')+'\n')
       round=e.round||round||0;cursor=e.seq;who=e.who;since=e.at

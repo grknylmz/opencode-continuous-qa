@@ -1,14 +1,17 @@
 import fs from 'node:fs'
-import path from 'node:path'
 import http from 'node:http'
 import {randomUUID} from 'node:crypto'
-import {control,engine,inspect} from './state.mjs'
+import {stripTypeScriptTypes} from 'node:module'
+import {act} from './backlog.mjs'
+import {shot,snapshot} from './floor.mjs'
+import {control,engine,home} from './state.mjs'
 
 export function canAcknowledge(s,id,visible){
   return !!id&&s.request?.ready===true&&s.request.id===id&&
     (visible===true||(s.mode==='team'&&!s.requireFocus))
 }
-export async function dashboard(dir,model,focus){
+// The factory floor as a local page. The native panel draws the same view.
+export async function dashboard(dir){
   const token=randomUUID(),owner=randomUUID()
   let last=Date.now(),origin
   const streams=new Set()
@@ -22,38 +25,42 @@ export async function dashboard(dir,model,focus){
   }
   const srv=http.createServer(async(req,res)=>{
     const done=(code,body='',type='text/plain')=>{
-      res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; frame-src http://127.0.0.1:*; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'"})
+      res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; frame-src http://127.0.0.1:* about:; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'"})
       res.end(body)
     }
     try{
       if(req.headers.host!==new URL(origin).host)return done(403)
-      if(req.method==='GET'&&req.url==='/')return done(200,fs.readFileSync(engine+'/dashboard.html','utf8').replace('location.hash.slice(1)',JSON.stringify(token)),'text/html')
+      const url=new URL(req.url,origin)
+      if(req.method==='GET'&&url.pathname==='/')return done(200,fs.readFileSync(engine+'/web/index.html','utf8').replace('/*KEY*/""',JSON.stringify(token)),'text/html')
+      if(req.method==='GET'&&url.pathname==='/web.js')return done(200,fs.readFileSync(engine+'/web/web.js'),'text/javascript')
+      if(req.method==='GET'&&url.pathname==='/floor.js')return done(200,stripTypeScriptTypes(fs.readFileSync(engine+'/gui/floor.ts','utf8')),'text/javascript')
+      const icon=/^\/icons\/(sf-[a-z]+)\.svg$/.exec(url.pathname)
+      if(req.method==='GET'&&icon&&fs.existsSync(engine+'/gui/icons/'+icon[1]+'.svg'))return done(200,fs.readFileSync(engine+'/gui/icons/'+icon[1]+'.svg'),'image/svg+xml')
+      const picture=/^\/shot\/(\d+)\/([a-z-]+)$/.exec(url.pathname)
+      if(req.method==='GET'&&picture&&url.searchParams.get('k')===token)return done(200,shot(dir,picture[1],picture[2]),'image/png')
       if(req.headers['x-qa']!==token)return done(403)
       // A tab-scoped stream keeps supervision independent of browser timer throttling.
-      if(req.method==='GET'&&req.url==='/live'){
+      if(req.method==='GET'&&url.pathname==='/live'){
         res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
         streams.add(res)
         res.on('close',()=>streams.delete(res))
         res.write('open\n')
         return
       }
-      if(req.method==='GET'){
-        const s=inspect(dir)
-        const folder=s.patch?s.run:s.teamRun
-        if(!folder||path.dirname(folder)!==s.root+'/runs'||!fs.existsSync(folder))return done(404)
-        const f=({'/patch':'verified.patch','/before':'before.png','/mobileBefore':'before-mobile.png','/mobileAfter':'after-mobile.png','/after':fs.readdirSync(folder).filter(x=>/^after-\d.png$/.test(x)).sort().pop()})[req.url]
-        if(typeof f!=='string'||!fs.existsSync(folder+'/'+f))return done(404)
-        return done(200,fs.readFileSync(folder+'/'+f),f.endsWith('png')?'image/png':'text/plain')
-      }
       if(req.method!=='POST'||req.headers.origin!==origin)return done(403)
       let body=''
       for await(const b of req){body+=b;if(body.length>8192)return done(413)}
-      const {action,id,visible,settings}=JSON.parse(body)
-      if(!['pulse','start','team','stop','pause','resume','finish'].includes(action))return done(400)
+      const {action,id,visible,item,op,to,text,kind,...x}=JSON.parse(body)
+      if(!['floor','backlog','stop','pause','resume','finish'].includes(action))return done(400)
       last=Date.now()
-      const s=control(dir,{action,owner,viewer:true,model,focus:settings?.focus})
-      if(canAcknowledge(s,id,visible))control(dir,{action:'capture',owner,id,mirror:true,focused:visible===true})
-      done(200,JSON.stringify({...s,project:path.basename(dir),model:s.live||['team','desktop','paused'].includes(s.mode)?s.model:model,suggestedFocus:focus}),'application/json')
+      if(action==='backlog')act(home(dir),{op,id:x.target??id,to,text,kind})
+      else if(action!=='floor')control(dir,{action,owner,viewer:true})
+      const s=snapshot(dir,item)
+      if(action==='floor'&&canAcknowledge(s,id,visible)){
+        control(dir,{action:'pulse',owner,viewer:true})
+        control(dir,{action:'capture',owner,id,mirror:true,focused:visible===true})
+      }
+      done(200,JSON.stringify(s),'application/json')
     }catch(e){done(200,JSON.stringify({error:e.message}),'application/json')}
   })
   await new Promise((resolve,reject)=>srv.on('error',reject).listen(0,'127.0.0.1',resolve))

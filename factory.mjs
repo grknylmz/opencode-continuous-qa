@@ -2,9 +2,13 @@
 import {execFileSync} from 'node:child_process'
 import {read,engine} from './state.mjs'
 const [action='status',model,...words]=process.argv.slice(2),focus=words.join(' ')||undefined
-if(action==='watch'){await (await import('./feed.mjs')).watch(model);process.exit(0)}
+if(action==='watch'){await (await import('./feed.mjs')).watch(model,undefined,{brief:focus==='results'});process.exit(0)}
+if(action==='add'){
+  const {add}=await import('./backlog.mjs'),{home}=await import('./state.mjs'),item=add(home(process.cwd()),{detail:[model,...words].join(' '),source:'you',kind:'feature'},true)
+  console.log('Added #'+item.id+' · '+item.title);process.exit(0)
+}
 if(action==="replay"){await (await import("./replay.mjs")).replayPatch(process.cwd(),model);process.exit(0)}
-if(!['sprint','once','status','pause','stop','resume','start','team','finish','dashboard'].includes(action))throw Error('Use sprint, once, team or start with provider/model and a focus, or dashboard, finish, pause, resume, stop, replay, status')
+if(!['sprint','status','pause','stop','resume','team','finish','dashboard'].includes(action))throw Error('Use team or sprint with provider/model and a goal, add with a backlog item, or dashboard, finish, pause, resume, stop, replay, status')
 const run=(action)=>{
   let raw
   for(let retry=0;retry<12;retry++){
@@ -16,7 +20,7 @@ const run=(action)=>{
   return data
 }
 let state=run(action)
-if(['once','sprint'].includes(action)){
+if(['sprint'].includes(action)){
   const started=Date.now()
   let prev=''
   for(;;){

@@ -109,7 +109,7 @@ test('an open browser stream maintains supervision with no JS timer, and disconn
   const conn=new AbortController()
   t.after(()=>{conn.abort();panel.close()})
   const html=await (await fetch(panel.url)).text()
-  const key=html.match(/const key="([^"]+)"/)[1]
+  const key=html.match(/KEY="([^"]+)"/)[1]
   assert.equal((await fetch(panel.url+'live')).status,403)
   const res=await fetch(panel.url+'live',{headers:{'X-QA':key},signal:conn.signal})
   assert.equal(res.status,200)

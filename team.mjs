@@ -1,7 +1,8 @@
 import {setTimeout as wait} from 'node:timers/promises'
-import {control,inspect} from './state.mjs'
+import {control,home,inspect} from './state.mjs'
+import {load} from './backlog.mjs'
 
-const running=s=>['team','desktop'].includes(s.mode)||s.live
+const running=s=>s.mode==='team'||s.live
 // One command starts the team, changes its focus, or resumes a paused run.
 export async function startTeam(dir,{model,focus,owner}){
   focus=String(focus||'').trim()
@@ -9,11 +10,11 @@ export async function startTeam(dir,{model,focus,owner}){
   if(!focus){
     if(s.mode==='paused'&&s.model){control(dir,{action:'resume',owner});return {result:'resumed',model:s.model,focus:s.focus}}
     if(running(s))return {result:'running',model:s.model,focus:s.focus}
-    throw Error('Add what the team should focus on, for example /qa-live chat and workspaces must work without errors')
+    throw Error('Add a goal, for example /factory chat and workspaces must work without errors')
   }
   // Validate before stopping a run that works.
-  if(!model)throw Error('Pick a model in this session, then run /qa-live again')
-  if(focus.length>2000)throw Error('Shorten the focus to 2000 characters')
+  if(!model)throw Error('Pick a model in this session, then run /factory again')
+  if(focus.length>2000)throw Error('Shorten the goal to 2000 characters')
   if(running(s)&&s.mode==='team'&&s.focus===focus&&s.model===model)return {result:'running',model,focus}
   const replaced=running(s)
   if(replaced){
@@ -25,18 +26,20 @@ export async function startTeam(dir,{model,focus,owner}){
   return {result:replaced?'restarted':'started',model,focus}
 }
 export function describeTeam(dir){
-  const s=inspect(dir)
-  if(!s.model||s.mode==='off')return 'No team has been started in this project. Start one with /qa-live and a focus.'
-  const d=s.delivery,mode=s.mode==='team'?s.live?'running':'starting or waiting for Desktop':s.mode
-  return ['Team: '+mode,'Focus: '+s.focus,'Model: '+s.model,
+  const s=inspect(dir),b=load(home(dir)),by=x=>b.items.filter(i=>i.status===x)
+  if(!s.model||s.mode==='off')return 'The factory has not been started in this project. Start it with /factory and a goal.'
+  const d=s.delivery,mode=s.mode==='team'?s.live?'running':'starting or waiting for Desktop':s.mode,list=(x,n=5)=>x.slice(0,n).map(i=>'#'+i.id+' '+i.title).join(' | ')
+  return ['Factory: '+mode,'Goal: '+s.focus,'Model: '+s.model,
+    by('active').length&&'In production: '+list(by('active')),
     s.phase&&'Now: '+s.phase+' · '+String(s.detail||'').slice(0,400),
     s.nextRun&&new Date(s.nextRun)>new Date()&&'Next attempt: '+new Date(s.nextRun).toLocaleTimeString(),
-    s.round&&'Round: '+s.round+', '+(s.bank||0)+' saved tests, '+(s.queue?.length||0)+' tasks queued, '+s.calls+' model calls today',
-    d&&'Fixes: '+d.commits+' on '+d.branch+', not merged yet'+(d.waiting?'. '+d.waiting:''),
-    d?.merges.length&&'Merged into local '+d.target+': '+d.merges.reduce((n,m)=>n+(m.commits||0),0),
-    s.unresolved?.length&&'Unresolved: '+s.unresolved.slice(-5).map(u=>u.journey.slice(0,120)).join(' | ')].filter(Boolean).join('\n')
+    'Backlog: '+by('queued').length+(by('queued').length?'. Next: '+list(by('queued'),3):''),
+    'Shipped: '+by('shipped').length+(by('shipped').length?'. Latest: '+list(by('shipped').sort((x,y)=>y.shipped-x.shipped),3):''),
+    by('ready').length&&'Waiting for your Ship: '+list(by('ready')),
+    d?.waiting,
+    by('blocked').length&&'Needs you: '+by('blocked').slice(-5).map(i=>'#'+i.id+' '+i.title+' ('+String(i.reason).slice(0,120)+')').join(' | '),
+    s.calls+' model calls today'].filter(Boolean).join('\n')
 }
-
 export const modelRef=m=>m.providerID+'/'+m.id+(m.variant?'#'+m.variant:'')
 export function parseModel(text){
   const m=/^([^/#\s]+)\/([^#\s]+)(?:#([^#\s]+))?$/.exec(String(text||'').trim())

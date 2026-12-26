@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Software Factory</title>
+<style>
+:root{--bg-base:#0b0e14;--bg-weak:#0d1117;--surface-1:#12161f;--surface-2:#181d28;--surface-3:#242b38;--surface-4:#313a4b;--surface-hover:#ffffff0d;--text-strong:#f1f4f9;--text-base:#c6cedb;--text-weak:#8d98aa;--text-weaker:#626d80;--icon-weak:#7b879a;--icon-weaker:#4d5768;--border-strong:#5a667a;--border-base:#2c3444;--border-weak:#1e2532;--accent:#ff7a3d}
+@media(prefers-color-scheme:light){:root{--bg-base:#f6f7f9;--bg-weak:#f0f2f5;--surface-1:#fff;--surface-2:#f4f5f8;--surface-3:#e6e9ef;--surface-4:#d5dae3;--surface-hover:#0000000a;--text-strong:#10151f;--text-base:#384152;--text-weak:#647085;--text-weaker:#8b95a7;--icon-weak:#7b879a;--icon-weaker:#aab3c2;--border-strong:#97a2b5;--border-base:#d5dae3;--border-weak:#e5e8ee}}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg-base);font-family:Inter,system-ui,-apple-system,sans-serif}
+#app{height:100%}#app div{min-width:0}.t{white-space:pre-wrap;overflow-wrap:anywhere}.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
+[data-press]{cursor:pointer}[data-hover]:hover{background:var(--hover)!important}
+button.b{font:600 12px Inter,system-ui;border:1px solid transparent;border-radius:8px;padding:6px 12px;cursor:pointer;background:var(--surface-3);color:var(--text-strong);white-space:nowrap}button.b:hover{filter:brightness(1.12)}button.b:disabled{opacity:.45;cursor:default}
+button.b.primary{background:linear-gradient(120deg,#ff7a3d,#f364a2);color:#fff}button.b.ghost{background:none;color:var(--text-weak)}button.b.outline{background:none;border-color:var(--border-base)}button.b.contrast{background:var(--text-strong);color:var(--bg-base)}
+button.i{border:0;background:none;color:var(--text-weak);padding:4px;border-radius:6px;cursor:pointer;line-height:0}button.i:hover{background:var(--surface-3);color:var(--text-strong)}
+input.f{width:100%;font:13px Inter,system-ui;padding:8px 11px;border-radius:8px;border:1px solid var(--border-base);background:var(--bg-base);color:var(--text-strong);outline:0}input.f:focus{border-color:#ff7a3d}
+@keyframes blink{50%{opacity:var(--low)}}@keyframes slide{from{transform:translateX(0)}to{transform:translateX(var(--dx))}}@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:var(--surface-3);border-radius:5px}
+#test{position:fixed;right:18px;bottom:18px;width:396px;border-radius:13px;overflow:hidden;border:1.5px solid #22c3e6;box-shadow:0 18px 60px #0009;background:#fff;display:none;z-index:5}#test b{display:block;font:700 10px Inter,system-ui;letter-spacing:1.2px;padding:8px 12px;background:#0b2a33;color:#22c3e6}#stage{overflow:hidden}iframe{border:0;transform-origin:0 0;display:block}
+</style><div id="app"></div><div id="test"><b>LIVE TEST</b><div id="stage"><iframe title="Live test" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe></div></div>
+<script type="module">window.KEY=/*KEY*/"";(await import('/web.js')).start()</script></html>

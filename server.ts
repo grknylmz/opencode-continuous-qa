@@ -6,6 +6,8 @@ import {attach,due,watchCommand} from './feed.mjs'
 import {control,engine,home,pulseAll,read} from './state.mjs'
 import {createPicks,describeTeam,modelRef,parseModel,startTeam} from './team.mjs'
 import {dashboard} from './dashboard.mjs'
+import {act,add} from './backlog.mjs'
+import {live,shot,snapshot,watched} from './floor.mjs'
 const payload={type:'object',properties:{data:{type:'string'}},required:['data'],additionalProperties:false} as const
 const rpc=Rpc.define({id:'software-factory',methods:{control:{input:payload,output:payload,errors:{}}},events:{}})
 const desktopOpen=()=>new Promise<boolean>(resolve=>execFile('/usr/bin/pgrep',['-f','OpenCode[^/]*\\.app/Contents/MacOS/'],{timeout:3000},error=>resolve(!error)))
@@ -14,22 +16,37 @@ export default Plugin.define({
   async setup(ctx){
     const dir=ctx.location.directory
     let panel:Awaited<ReturnType<typeof dashboard>>|undefined
-    const open=async(model?:string,focus?:string)=>{
+    const open=async()=>{
       panel?.close()
-      panel=await dashboard(dir,model,focus)
+      panel=await dashboard(dir)
       return {url:panel.url}
     }
+    // What agents write appears on the floor while they are still writing.
+    const listen=new AbortController(),written=new Map<string,number>()
+    void (async()=>{
+      try{
+        for await(const event of ctx.event.subscribe({types:['session.reasoning.delta','session.text.delta'],signal:listen.signal})){
+          const {sessionID,delta}=event.data
+          if(!watched.has(sessionID))continue
+          if(event.type==='session.reasoning.delta')live.set(sessionID,((written.has(sessionID)?'':live.get(sessionID)||'')+delta).slice(-420))
+          else{const n=(written.get(sessionID)||0)+delta.length;written.set(sessionID,n);live.set(sessionID,'Writing the answer · '+n.toLocaleString('en-US')+' characters')}
+          if(live.size>60)for(const id of live.keys())if(!watched.has(id)){live.delete(id);written.delete(id)}
+        }
+      }catch(e){if(!listen.signal.aborted)console.error('Software Factory live view',e)}
+    })()
+    // The panel reports in while it is open. The chat then only gets results.
+    let floorSeen=0,show:{session:string,at:number}|undefined
     // Started projects keep running while Desktop is open, even with no dashboard.
     const owner='desktop:'+process.pid
     let busy=false
     // Shared by every project instance of this plugin in the server process.
     const streams:Set<string>=(globalThis as any)[Symbol.for('software-factory.streams')]??=new Set()
     const stream=(project:string)=>{
-      const root=home(project),sessionID=streams.has(root)?undefined:due(root)
+      const root=home(project),brief=project===dir&&Date.now()-floorSeen<15000,sessionID=streams.has(root)?undefined:due(root,brief)
       if(!sessionID)return
       streams.add(root)
       // Returns when the block ends. The plugin context has no session shell call.
-      execFile(read(engine+'/runtime.json').cli,['api','post','/api/session/'+sessionID+'/shell','--data',JSON.stringify({command:watchCommand(root)})],{cwd:engine},async error=>{
+      execFile(read(engine+'/runtime.json').cli,['api','post','/api/session/'+sessionID+'/shell','--data',JSON.stringify({command:watchCommand(root,brief)})],{cwd:engine},async error=>{
         streams.delete(root)
         // Stop streaming to a chat that was deleted.
         if(error&&!await ctx.session.get({sessionID}).catch(()=>undefined))fs.rmSync(root+'/chat.json',{force:true})
@@ -43,7 +60,7 @@ export default Plugin.define({
     supervise.unref?.()
     // The label shows in the chat at once. The model only repeats the result.
     const say=(sessionID:string,label:string,text:string)=>ctx.session.synthetic({sessionID,description:label,
-      text:'Result of a Software Factory command. A separate background team does the work. Tell me this result in a few short lines. Do not use tools, open anything or start working on the focus yourself.\n\n'+text})
+      text:'Result of a Software Factory command. A separate team of agents does the work in the background. Tell me this result in a few short lines. Do not use tools, open anything or start working on it yourself.\n\n'+text})
     const picks=createPicks()
     const catalog=async():Promise<any[]>=>{
       const models:any=await ctx.model.list().catch(()=>undefined)
@@ -51,7 +68,7 @@ export default Plugin.define({
     }
     const checked=async(m:any)=>{
       const info=(await catalog()).find(x=>x.providerID===m.providerID&&x.id===m.id)
-      if(info&&!info.capabilities.input.includes('image'))throw Error('The team reviews screenshots, but '+modelRef(m)+' cannot read images. Pick another model, then run /qa-live again')
+      if(info&&!info.capabilities.input.includes('image'))throw Error('The team reviews screenshots, but '+modelRef(m)+' cannot read images. Pick another model, then run /factory again')
       return modelRef(m)
     }
     const known=async(sessionID:string)=>{
@@ -70,7 +87,7 @@ export default Plugin.define({
       const refs=[...new Set<string>([...(recent?.data||[]).filter((x:any)=>x.model&&!x.agent?.startsWith('factory-')).map((x:any)=>modelRef(x.model)),...usable.map(modelRef)])]
         .filter(r=>{const m=parseModel(r);return usable.some(x=>x.providerID===m.providerID&&x.id===m.id)})
       if(!refs.length)throw Error('No model that can read images is available')
-      const form=await ctx.session.form.create({sessionID,title:'Which model should the QA team use?',fields:[{key:'model',type:'string',title:'Model',description:'Recently used models come first. You can also type provider/model#effort.',required:true,custom:true,options:refs.map(r=>({value:r,label:r}))}]})
+      const form=await ctx.session.form.create({sessionID,title:'Which model should the factory use?',fields:[{key:'model',type:'string',title:'Model',description:'Recently used models come first. You can also type provider/model#effort.',required:true,custom:true,options:refs.map(r=>({value:r,label:r}))}]})
       for(let i=0;i<1800;i++){
         await new Promise(r=>setTimeout(r,1000))
         const {state}:any=await ctx.session.form.get({sessionID,formID:form.id})
@@ -85,39 +102,50 @@ export default Plugin.define({
       execute:async({sessionID,prompt}:{sessionID:string,prompt:{text?:string}})=>{
         let reply:[string,string]|undefined
         try{reply=await run(sessionID,prompt.text?.trim()||'')}
-        catch(e){const message=e instanceof Error?e.message:String(e);reply=['QA team: '+message,'The command failed. '+message]}
+        catch(e){const message=e instanceof Error?e.message:String(e);reply=['Software Factory: '+message,'The command failed. '+message]}
         if(reply)await say(sessionID,...reply)
       }})
     await ctx.command.transform(editor=>{
-      editor.add(command('qa-live','Start the whole QA team on a focus, e.g. /qa-live chat must work without errors',async(sessionID,focus)=>{
+      editor.add(command('factory','Start the software factory on a goal, e.g. /factory add CSV export and fix chat errors',async(sessionID,focus)=>{
         const begin=async(model?:string):Promise<[string,string]>=>{
           const r=await startTeam(dir,{model,focus,owner})
-          attach(home(dir),sessionID)
+          attach(home(dir),sessionID);show={session:sessionID,at:Date.now()}
           const project=path.basename(dir)
-          const title={started:'QA team started',restarted:'QA team restarted with the new focus',resumed:'QA team resumed',running:'QA team is already running'}[r.result]
-          return [title+' in '+project+' · '+r.model+' · '+r.focus,title+' in the project '+project+' ('+dir+').\nFocus: '+r.focus+'\nModel: '+r.model+'\nIt works in the background while OpenCode Desktop is open, with no limit on model calls. Its progress appears live in this chat. /qa-status shows progress. /qa-stop ends it.']
+          const title={started:'Factory started',restarted:'Factory restarted with the new goal',resumed:'Factory resumed',running:'The factory is already running'}[r.result]
+          return [title+' in '+project+' · '+r.model+' · '+r.focus,title+' in the project '+project+' ('+dir+').\nGoal: '+r.focus+'\nModel: '+r.model+'\nThe agents plan a backlog and build it one item at a time while OpenCode Desktop is open. There is no limit on model calls. The Software Factory panel shows every agent live. /factory-add adds an item. /factory-status shows progress. /factory-stop ends it.']
         }
         if(!focus)return begin()
         const model=await known(sessionID)
         if(model)return begin(model)
         // Answering can take a while, so the command itself does not wait.
-        void askModel(sessionID).then(async m=>{if(m)await say(sessionID,...await begin(m))}).catch(e=>say(sessionID,'QA team: '+(e?.message||e),'The command failed. '+(e?.message||e))).catch(e=>console.error('Software Factory',e))
+        void askModel(sessionID).then(async m=>{if(m)await say(sessionID,...await begin(m))}).catch(e=>say(sessionID,'Software Factory: '+(e?.message||e),'The command failed. '+(e?.message||e))).catch(e=>console.error('Software Factory',e))
       }))
-      editor.add(command('qa-status','Show what the QA team is doing and what it fixed',()=>['QA team status',describeTeam(dir)]))
-      editor.add(command('qa-stop','Stop the QA team in this project',()=>{
+      editor.add(command('factory-add','Add an item to the top of the backlog, e.g. /factory-add search should ignore accents',(_session,text)=>{
+        if(!text)throw Error('Describe the item, for example /factory-add search should ignore accents')
+        const item=add(home(dir),{detail:text,source:'you',kind:'feature'},true)
+        return ['Added #'+item.id+' · '+item.title,'Added to the top of the backlog as #'+item.id+'. The Planner writes its acceptance criteria when its turn comes.\n'+describeTeam(dir)]
+      }))
+      editor.add(command('factory-status','Show what the factory is doing and what it shipped',()=>['Factory status',describeTeam(dir)]))
+      editor.add(command('factory-stop','Stop the factory in this project',()=>{
         control(dir,{action:'stop'})
-        return ['QA team stopped','Stopped. Verified fixes stay on their branch.\n'+describeTeam(dir)]
+        return ['Factory stopped','Stopped. The backlog and everything on the factory branch are kept.\n'+describeTeam(dir)]
       }))
     })
     await ctx.rpc.register(rpc,{control:async message=>{
       try{
         if(!message||typeof message!=='object'||!('data' in message)||typeof message.data!=='string')throw Error('Missing control data')
         const input=JSON.parse(message.data)
+        if(input.action==='floor'){
+          floorSeen=Date.now()
+          return {data:JSON.stringify({...snapshot(dir,input.item),show:show&&Date.now()-show.at<20000?show:undefined})}
+        }
+        if(input.action==='backlog'){act(home(dir),input);return {data:JSON.stringify(snapshot(dir,input.item))}}
+        if(input.action==='shot')return {data:JSON.stringify({png:shot(dir,input.id,input.name).toString('base64')})}
         if(input.action==='pick'){parseModel(input.model);picks.set(input.session,input.model);return {data:'{}'}}
         if(input.action==='picks')return {data:JSON.stringify(picks.list())}
-        return {data:JSON.stringify(input.action==='dashboard'?await open(input.model,input.focus):control(dir,input))}
+        return {data:JSON.stringify(input.action==='dashboard'?await open():control(dir,input))}
       }catch(e){return {data:JSON.stringify({error:String(e)})}}
     }})
-    return ()=>{clearInterval(supervise);panel?.close()}
+    return ()=>{listen.abort();clearInterval(supervise);panel?.close()}
   }
 })

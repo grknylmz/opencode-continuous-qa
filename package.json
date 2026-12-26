@@ -1,7 +1,7 @@
 {
   "name": "opencode-software-factory",
   "private": true,
-  "version": "3.7.1",
+  "version": "4.0.0",
   "type": "module",
   "exports": {
     "./server": "./server.ts",
@@ -15,7 +15,7 @@
     "typescript": "7.1.2"
   },
   "license": "MIT",
-  "description": "An engineering team for OpenCode Desktop that tests isolated changes and builds reviewable patches.",
+  "description": "A software factory for OpenCode. A team of agents builds your backlog one item at a time, tests it in a real browser and ships it.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/grknylmz/opencode-software-factory.git"

@@ -1,7 +1,7 @@
 id = "software-factory"
 name = "Software Factory"
-version = "3.7.1"
+version = "4.0.0"
 contract = "1.22"
 entry = "init.ts"
-description = "Explore a disposable copy, test in the browser, and review verified patches."
+description = "A team of agents that builds your backlog one item at a time, live."
 capabilities = ["server-rpc", "embeds"]

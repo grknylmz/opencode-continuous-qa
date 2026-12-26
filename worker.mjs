@@ -50,7 +50,9 @@ function note(phase,detail,extra={}){
 const step=(test,i,s)=>floor.agent('tester',{state:'working',step:i+1,steps:test?.steps?.length,text:s.op+' '+(s.value!==undefined&&['goto','url'].includes(s.op)?s.value:s.selector)})
 function track(child){
   children.add(child)
-  child.stop=()=>{try{process.kill(-child.pid,'SIGKILL')}catch{}children.delete(child)}
+  const kill=()=>{try{process.kill(-child.pid,'SIGKILL')}catch{}}
+  // A process started at that very moment can miss the first signal.
+  child.stop=()=>{kill();setTimeout(kill,250);children.delete(child)}
   child.on('error',()=>children.delete(child))
   child.on('close',()=>children.delete(child))
   return child
