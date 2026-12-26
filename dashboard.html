@@ -37,14 +37,14 @@ async function update(action='pulse'){
  busy=true
  try{
   const res=await fetch('/',{signal:AbortSignal.timeout(10000),method:'POST',headers:{'X-QA':key},body:JSON.stringify({action,settings:['start','team'].includes(action)?{focus:$('focus').value}:null,visible:document.visibilityState==='visible'&&document.hasFocus(),id:current})})
-  if(!res.ok)throw Error('Dashboard expired. Reopen with /qa-live.')
+  if(!res.ok)throw Error('Dashboard expired. Reopen it from the /qa panel.')
   const s=await res.json()
   if(s.error)throw Error(s.error)
   if(!initialized){
     $('focus').value=s.suggestedFocus||(['team','desktop','paused'].includes(s.mode)?s.focus:'')||''
     initialized=true
   }
-  write('model',s.model||'No model selected');write('modelNote',s.model?'Taken from the session where you ran /qa-live.':'Pick a model in your OpenCode session, then run /qa-live again.');$('focus').readOnly=['team','desktop','paused'].includes(s.mode)
+  write('model',s.model||'No model selected');write('modelNote',s.model?'Taken from the session that started the team.':'Pick a model in your OpenCode session, then run /qa-live again.');$('focus').readOnly=['team','desktop','paused'].includes(s.mode)
   $('deliveryBox').hidden=!s.delivery
   if(s.delivery)write('delivery',[s.delivery.waiting||s.delivery.commits+' verified '+(s.delivery.commits===1?'fix':'fixes')+' on '+s.delivery.branch+'. Merges into your local '+s.delivery.target+' when the list is done.',...s.delivery.merges.slice(-2).map(m=>'Merged '+m.commits+' into '+m.target+' at '+new Date(m.utc).toLocaleTimeString()),s.finishing?'Finishing after this round.':'',s.unresolved?.length?s.unresolved.length+' unresolved: '+s.unresolved.slice(-3).map(u=>u.journey.slice(0,90)).join('; '):''].filter(Boolean).join('\n'));write('project',s.project);write('mode',s.mode.toUpperCase())
   const inactive=['stopped','paused'].includes(s.mode)

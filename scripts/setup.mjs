@@ -64,7 +64,7 @@ function run(){
   const stage=fs.mkdtempSync(base+'/install-'), next=stage+'/plugin'
   try{
     mkdir(next)
-    const runtime=['dashboard','delivery','engineering','lab','metrics','planning','pool','proof','qa','recovery','replay','state','web','worker','workspace']
+    const runtime=['dashboard','delivery','engineering','lab','metrics','planning','pool','proof','qa','recovery','replay','state','team','web','worker','workspace']
     for(const f of [...runtime.map(f=>f+'.mjs'),'gui','README.md','LICENSE','server.ts','dashboard.html','package.json','package-lock.json']){
       fs.cpSync(f,next+'/'+f,{recursive:true})
     }
@@ -87,7 +87,7 @@ function run(){
       if(stat(stage+'/old'))fs.renameSync(stage+'/old',plugin)
       throw error
     }
-    console.log('Installed Continuous QA for this user. Run /qa-live in an OpenCode Desktop project.')
+    console.log('Installed Continuous QA for this user. Run /qa-live followed by a focus in an OpenCode Desktop project.')
     if(!process.env.PATH.split(':').includes(path.dirname(link)))console.log('For the CLI, add ~/.local/bin to PATH.')
   }finally{if(!stat(stage+'/old')||stat(plugin))fs.rmSync(stage,{recursive:true,force:true})}
 }

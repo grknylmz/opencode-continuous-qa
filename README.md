@@ -40,10 +40,19 @@ printf 'Open this directory in OpenCode Desktop\n%s\n' "$PWD"
 
 1. Open that directory in Desktop, choose a model with image input and send **`/qa-live`** followed by what the team should focus on.
    > /qa-live Reproduce one reported defect per round. Start with the price of three prints. Then check Reset after invalid input and the delivery fee. Once the workflows pass, improve mobile layout, duplicate pricing logic and startup work.
-2. The dashboard shows the model of the session where you sent the command, and your focus. To use another model, change it in the session and run `/qa-live` again.
-3. Click **Start team** once. The live frame exercises the primary case. The runner compares each assertion with a second run in Chromium, which supplies the screenshots. You can close the tab. Work continues in Chromium while Desktop is open.
-4. Watch **Work plan**, **Fixes** and **Checks**. For the pricing bug, three prints should change from €24 to €36 while one print stays €12. The team can accept a fix, reject it, or add coverage without changing code.
-5. **Pause** and **Resume** preserve verified progress. **Finish and merge** checks and merges the fixes after the current round. **Stop** ends the run.
+2. The whole team starts at once with the model of that session. To use another model, change it in the session and run `/qa-live` again.
+3. Continue with other work. The team runs in the background while Desktop is open.
+4. Send **`/qa-status`** for progress. For the pricing bug, three prints should change from €24 to €36 while one print stays €12. The team can accept a fix, reject it, or add coverage without changing code.
+5. Send **`/qa-stop`** to end the run.
+
+| Command | Purpose |
+| --- | --- |
+| `/qa-live <focus>` | Start the team. If it already runs, restart it with the new focus. Verified fixes are kept. |
+| `/qa-live` | Resume a paused run. |
+| `/qa-status` | Show the current task, fixes and unresolved tasks. |
+| `/qa-stop` | Stop the team in this project. |
+
+The dashboard is optional. `/qa` opens a side panel with a button for it, and `oc-qa dashboard` prints its address. Approve the Desktop panel, or open the dashboard, to watch tests in the built-in browser. Otherwise tests run in a separate Chromium.
 
 In this demo run, the review panel shows the same three-print order before and after the fix. The only change in this round was the quantity calculation.
 
@@ -112,8 +121,8 @@ Stop active workers first. From the cloned repository, update with `git pull --f
 | --- | --- |
 | Missing `/qa-live` | Check `opencode --version`, open a fresh local session, and confirm the installer registered the plugin in the same user's global configuration. |
 | Installer rejects settings | It supports a regular JSON file with a `plugins` array. It refuses to overwrite a symlink, conflicting JSONC file, invalid JSON or an unrelated CLI link. |
-| No dashboard or expired URL | Run `/qa-live` again. Use the newest link. The run itself continues without it. |
-| Start is disabled | Enter a focus. If no model is shown, pick one in the session and run `/qa-live` again. |
+| Expired dashboard URL | Open it again from the `/qa` panel. The run itself continues without it. |
+| The team does not start | Add a focus after `/qa-live` and pick a model in the session that can read images. |
 | Fixes are ready but not merged | Commit your own edits to the files named in the dashboard. The merge retries by itself. |
 | Blocked or no accepted change | Inspect `oc-qa status`, the latest `report.json`, `slots/stable.log` for a warm server and [project settings](docs/configuration.md). A green case alone does not require an edit. |
 | Stale patch | The project changed since a patch was made without a branch. Let the team evaluate the new snapshot. |

@@ -79,3 +79,9 @@ test('uncommitted edits are never touched, and the merge succeeds once they are 
   await d.sync({ask:fail,note,check:async()=>{}})
   assert.equal(d.finish(d.head()).merged,true);assert.equal(fs.readFileSync(dir+'/app.js','utf8'),body(2,'mine'))
 })
+test('fixes the person already rebased into the project are not delivered twice',t=>{
+  const {git,d,fix,change}=repo(t)
+  d.prepare();fix('app.js',body(2,'old'));change('other.js','3\n')
+  git('cherry-pick',d.head())
+  assert.equal(d.pending(),0)
+})

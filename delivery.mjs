@@ -56,7 +56,7 @@ export function openDelivery({root,dir,profile}){
     }
     return tree
   }
-  const pending=()=>{const s=store();return s.branch?Number(line(dir,'rev-list','--count','--no-merges','refs/heads/'+s.target+'..refs/heads/'+s.branch)):0}
+  const pending=()=>{const s=store();return s.branch?Number(line(dir,'rev-list','--count','--no-merges','--cherry-pick','--right-only','refs/heads/'+s.target+'...refs/heads/'+s.branch)):0}
   const behind=()=>{const s=store();return git(dir,['merge-base','--is-ancestor','refs/heads/'+s.target,'refs/heads/'+s.branch],{ok:[0,1]}).code===1}
   function commit(message,files){
     git(tree,['add','--',...files])
