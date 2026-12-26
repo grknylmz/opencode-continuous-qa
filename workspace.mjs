@@ -64,7 +64,7 @@ export function context(base,files,focus='',{scope=[],files:wanted=[],limit=3700
   }
   return {paths:rows.map(r=>r.f).slice(0,scope.length?700:160),excerpt}
 }
-// A size-bounded outline from which the coordinator chooses the area to work on.
+// A size-bounded outline from which the Scout chooses the area to work on.
 export function outline(files){
   const count={}
   for(const f of Object.keys(files))if(sourceExt.test(f)){

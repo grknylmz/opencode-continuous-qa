@@ -1,6 +1,6 @@
 # Project settings and evidence
 
-Run `oc-qa status` in your project to find its local data directory. The folder name is derived from the real project path. Stop the worker before editing `profile.json` in that directory. Keep the existing fields when adding settings. A project does not need a checked-in configuration file.
+Run `oc-factory status` in your project to find its local data directory. The folder name is derived from the real project path. Stop the worker before editing `profile.json` in that directory. Keep the existing fields when adding settings. A project does not need a checked-in configuration file.
 
 ## Select a project type
 
@@ -57,7 +57,7 @@ The example assumes your server reads the port from its first argument. Bind to 
 | `startSeconds`, `stepSeconds` | Time limits for server start and for a single test step. |
 | `test` | One argument array, or a list of them. All must pass on your unmodified code. |
 | `notes` | Facts about the test environment for every agent, such as what is simulated or missing. |
-| `scope` | Directories to work in. By default the coordinator chooses them from your focus. |
+| `scope` | Directories to work in. By default the Scout chooses them from your goal. |
 
 ### Command-line application
 
@@ -74,9 +74,9 @@ For a library with no generated CLI cases, omit `command`. To measure performanc
 
 | Profile field | Default | Meaning |
 | --- | --- | --- |
-| `model` | None | Taken from the session where you run `/qa-live`, with its variant. Set at every start. |
-| `focus` | None | Required at every start. Every agent receives it. |
-| `target` | Checked-out branch | Local branch that receives verified fixes. |
+| `model` | None | Taken from the session where you run `/factory`, with its variant. Set at every start. |
+| `focus` | None | The goal. Required at every start. Every agent receives it. |
+| `target` | Checked-out branch | Local branch that receives shipped work. |
 | `deliver` | true | Set to false to produce patches without a branch or merge. |
 | `runSeconds` | 7200 | Watchdog for a single round. Time waiting for focus is excluded. |
 | `modelSeconds` | 900 | Time limit for one model call. |
@@ -87,17 +87,17 @@ The dashboard counts model calls for information. There is no cap. Rounds run ba
 
 ## Read the evidence
 
-`oc-qa status` prints the project state as JSON. Look at `mode`, `phase`, `live`, `detail`, `nextRun` and `teamPatch`. A project can be enabled with no live worker while Desktop is closed. Use Stop to disable the loop.
+`oc-factory status` prints the project state as JSON. Look at `mode`, `phase`, `live`, `detail`, `nextRun` and `teamPatch`. A project can be enabled with no live worker while Desktop is closed. Use Stop to disable the loop.
 
 | Result | Meaning |
 | --- | --- |
 | Verified | A new patch passed checks and independent review. |
 | Passed | The scenario passed. No change was accepted in this round. |
-| Merged | The final check passed and your local branch now contains the fixes. |
+| Shipped | The final check passed and your local branch now contains the work. |
 | Covered | The team found no distinct case or measurable change to pursue this round. |
 | Blocked | Inspect the error. A failing check, missing configuration, model problem or resource limit can block a round. |
 
-Local records include `plan.json` for current work, `team.json` for the regression bank and verified patch, `recoveries.json` for recovery events and `worker.log` for diagnostics. A run folder can include the following files.
+Local records include `backlog.json` for all items, `evidence/` with the screenshots, test and patch of each finished item, `plan.json` for current work, `team.json` for the regression bank and verified patch, `recoveries.json` for recovery events and `worker.log` for diagnostics. A run folder can include the following files.
 
 - `test.json` and `baseline-checks.json` record the selected cases and original behavior.
 - `before-desktop.json` and `after-1-desktop.json` record live browser results when the primary test runs in Desktop. Chromium screenshots are saved separately.
@@ -106,7 +106,7 @@ Local records include `plan.json` for current work, `team.json` for the regressi
 - `verified.patch` contains the cumulative diff. Only apply this file after review.
 - `report.json`, role responses and screenshots provide supporting evidence.
 
-To check a specific older patch, run `oc-qa replay /absolute/path/to/run-folder`. Replay requires the original source snapshot and compatible test settings. Keep evidence private. [Security and data handling](../SECURITY.md) explains why.
+To check a specific older patch, run `oc-factory replay /absolute/path/to/run-folder`. Replay requires the original source snapshot and compatible test settings. Keep evidence private. [Security and data handling](../SECURITY.md) explains why.
 
 ## Scope
 
