@@ -6,26 +6,31 @@ import {randomUUID} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import {read,save} from './state.mjs'
 const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',webp:'image/webp',woff2:'font/woff2'}
-const actions=['fill','click','select','check','uncheck','enter','goto','back']
+const actions=['fill','click','select','check','uncheck','enter','goto','back','reload','remember']
 const assertions=['text','value','visible','hidden','checked','unchecked','enabled','disabled','contains','fits','url']
 export function validate(t){
   if(Array.isArray(t?.steps))for(const s of t.steps){
     if(['assertion','assert'].includes(s.op))s.op=s.type
     if(s.expected!==undefined&&s.value===undefined)s.value=String(s.expected)
-    if(['goto','url','back'].includes(s.op)&&s.selector===undefined)s.selector='html'
+    if(['goto','url','back','reload','remember'].includes(s.op)&&s.selector===undefined)s.selector='html'
   }
-  if(!t||!Array.isArray(t.steps)||t.steps.length>24||!t.steps.some(s=>assertions.includes(s.op))||!t.title)throw Error('Missing assertions or test name')
+  if(!t||!Array.isArray(t.steps)||t.steps.length>40||!t.steps.some(s=>assertions.includes(s.op))||!t.title)throw Error('Missing assertions or test name')
   if(t.route!==undefined&&!local(t.route))throw Error('Test route must be a local path')
   if(t.viewport!==undefined&&!Object.hasOwn(viewports,t.viewport))throw Error('Use viewport phone or desktop')
+  const places=new Set()
   for(const s of t.steps){
     if(!actions.concat(assertions).includes(s.op)||typeof s.selector!=='string'||!s.selector||s.selector.length>240||typeof (s.value??'')!=='string'||s.value?.length>500)throw Error('Invalid test step')
-    if(['fill','select','text','value','contains','url','goto'].includes(s.op)&&typeof s.value!=='string')throw Error('Missing expected value')
+    if(['fill','select','text','value','contains','url','goto','remember'].includes(s.op)&&typeof s.value!=='string')throw Error('Missing expected value')
     if(['contains','url'].includes(s.op)&&!s.value)throw Error('Empty assertion')
-    if(s.op==='goto'&&!local(s.value))throw Error('Navigate to a local path only')
+    if(s.op==='remember'){if(!/^[a-z]\w{0,20}$/i.test(s.value)||s.value==='unique')throw Error('Remember an address under a short name');places.add(s.value)}
+    if(s.op==='goto'&&!local(s.value)&&!places.has(place(s.value)))throw Error('Navigate to a local path or a remembered {name} only')
+    if(s.op==='url'&&place(s.value)&&!places.has(place(s.value)))throw Error('No address was remembered as '+s.value)
   }
   return t
 }
 export const viewports={desktop:{width:1100,height:760},phone:{width:390,height:844}}
+// The name in a value such as {request}, an address the test remembered earlier.
+const place=v=>/^\{(\w+)\}$/.exec(v)?.[1]
 export const local=p=>typeof p==='string'&&/^\/(?![\/\\])/.test(p)&&p.length<=400
 // Each execution gets its own token so tests can create distinct records on a
 // long-lived server. Results are masked so separate executions stay comparable.
@@ -69,6 +74,7 @@ export async function runStep({s,limit}){
       if(action){
         // Server-rendered React controls ignore input until hydration attaches props.
         const hydrating=(window.next||window.__next_f)&&!Object.keys(el).some(k=>k.startsWith('__reactProps'))
+        if(!visible)actual='The control exists but is not shown, for example only on hover'
         if(!visible||el.disabled||hydrating&&Date.now()<expires-400){await wait(80);continue}
         const link=el.closest('a[href]')
         if(el.matches('input[type=file],input[type=password],a[target],a[download]')||link&&link.origin!==location.origin)return {ok:false,invalid:'Unsupported control'}
@@ -86,7 +92,11 @@ export async function runStep({s,limit}){
             el.dispatchEvent(new Event('change',{bubbles:true}))
           }
         }
-        if(op==='enter'&&el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,bubbles:true,cancelable:true})))el.form?.requestSubmit()
+        if(op==='enter'&&el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,bubbles:true,cancelable:true}))){
+          // Browsers press a focused button or link on Enter only for real keys.
+          if(el.matches('button,a[href],summary,input[type=submit],input[type=button],input[type=reset]'))el.click()
+          else if(!el.matches('textarea'))el.form?.requestSubmit()
+        }
         ok=true;await wait(160)
       }else if(op==='value'){actual=el.value??el.innerText?.trim();ok=actual===value}
       else if(op==='text'||op==='contains'){actual=(el.innerText??el.textContent).trim();ok=visible&&(op==='text'?actual===value:actual.includes(value))}
@@ -94,12 +104,13 @@ export async function runStep({s,limit}){
         const r=el.getBoundingClientRect()
         actual=({visible,checked:el.checked,unchecked:el.checked===false,disabled:el.disabled,enabled:!el.disabled&&visible,fits:visible&&r.left>=0&&r.right<=innerWidth&&el.scrollWidth<=el.clientWidth+1})[op]
         ok=actual===true
+        if(!visible&&['visible','enabled','fits'].includes(op))actual='The element exists but is not shown, for example only on hover'
       }
     }
     if(!ok)await wait(90)
   }while(!ok&&Date.now()<expires)
   if(ok)return {ok,...(!action?{actual:String(actual).slice(0,200)}:{})}
-  return {ok:false,actual:String(actual).slice(0,200),...(!el&&!['hidden','url'].includes(op)||action?{invalid:'Missing or unavailable '+selector}:{})}
+  return {ok:false,actual:String(actual).slice(0,200),...(!el&&!['hidden','url'].includes(op)||action?{invalid:(actual?actual+': ':'Missing or unavailable ')+selector}:{})}
 }
 const limitFor=p=>Math.max(500,(p?.stepSeconds||(p?.serve?10:2.5))*1000)
 // The Desktop copy keeps its position on the host, so a page load continues the test.
@@ -109,12 +120,16 @@ async function stagedReplay({steps,from,checks,status,limit},run,endpoint){
   addEventListener('pagehide',()=>{leaving=true})
   const halt=()=>new Promise(()=>{})
   const finish=async r=>{if(leaving)await halt();await post('',{...r,checks})}
-  if(from>0&&steps[from-1].op==='goto'&&status>=500)return finish({ok:false,at:from-1})
+  if(from>0&&['goto','reload'].includes(steps[from-1].op)&&status>=500)return finish({ok:false,at:from-1})
   await new Promise(r=>setTimeout(r,300))
   for(let index=from;index<steps.length;index++){
-    const s=steps[index],action=['fill','click','select','check','uncheck','enter','goto','back'].includes(s.op)
+    let s=steps[index]
+    const action=['fill','click','select','check','uncheck','enter','goto','back','reload','remember'].includes(s.op)
+    if(s.op==='remember'){sessionStorage.setItem('factory:'+s.value,location.pathname+location.search);continue}
+    if(['goto','url'].includes(s.op)){const known=/^\{(\w+)\}$/.exec(s.value);if(known)s={...s,value:sessionStorage.getItem('factory:'+known[1])||s.value}}
     if(action)await post('/step',{from:index+1,checks})
     if(s.op==='goto'){location.assign(s.value);await halt()}
+    if(s.op==='reload'){location.reload();await halt()}
     if(s.op==='back'){history.back();await new Promise(r=>setTimeout(r,900));if(leaving)await halt();continue}
     const r=await run({s,limit})
     if(leaving)await halt()
@@ -270,12 +285,14 @@ async function look(page){
   }
 }
 async function drive(page,h,test){
-  const checks=[]
+  const checks=[],places={}
   await page.waitForTimeout(300)
-  for(const [index,s] of test.steps.entries()){
-    h.onStep?.(index,s)
-    if(s.op==='goto'){
-      const r=await page.goto(h.origin+s.value,{timeout:120000})
+  for(const [index,step] of test.steps.entries()){
+    h.onStep?.(index,step)
+    const s=['goto','url'].includes(step.op)&&places[place(step.value)]?{...step,value:places[place(step.value)]}:step
+    if(s.op==='remember'){const u=new URL(page.url());places[s.value]=u.pathname+u.search;continue}
+    if(['goto','reload'].includes(s.op)){
+      const r=s.op==='reload'?await page.reload({timeout:120000}):await page.goto(h.origin+s.value,{timeout:120000})
       // A not-found page can be the expected result. Server errors never are.
       if(!r||r.status()>=500)return {ok:false,at:index,checks}
       await page.waitForTimeout(300)

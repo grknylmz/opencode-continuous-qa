@@ -65,6 +65,11 @@ test('a signed-in test follows links, reloads and unique records, in Chromium an
   const back=validate({title:'back',viewport:'phone',steps:[{op:'goto',value:'/list'},{op:'url',value:'/list'},{op:'back'},{op:'visible',selector:'form'},{op:'fits',selector:'form'}]})
   assert.equal((await run(back)).ok,true);assert.equal((await staged(back)).ok,true)
   assert.throws(()=>validate({...back,viewport:'tv'}),/viewport/)
+  // Enter presses links, and a test can return to an address it could not know.
+  const again=validate({title:'again',steps:[{op:'goto',value:'/list'},{op:'remember',value:'record'},{op:'enter',selector:'a:text("Back home")'},{op:'visible',selector:'form'},{op:'goto',value:'{record}'},{op:'url',value:'{record}'},{op:'url',value:'/list'},{op:'reload'},{op:'visible',selector:'a:text("Back home")'}]})
+  const e=await run(again),g=await staged(again)
+  assert.equal(e.ok,true,JSON.stringify(e));assert.equal(g.ok,true,JSON.stringify(g));assert.deepEqual(g.checks,e.checks)
+  assert.throws(()=>validate({title:'x',steps:[{op:'goto',value:'{nowhere}'},{op:'visible',selector:'body'}]}),/remembered/)
   const x=await run(bad),y=await staged(bad)
   assert.deepEqual([x.ok,x.at,y.ok,y.at],[false,0,false,0])
   assert.throws(()=>validate({title:'x',steps:[{op:'goto',value:'//evil.example'},{op:'visible',selector:'body'}]}),/local path/)

@@ -9,7 +9,7 @@ import {targets,guard} from './metrics.mjs'
 import {caseKey,combine,laboratory,restore,signature} from './lab.mjs'
 
 const proposal='Return {"summary":"imperative commit title under 65 characters that names the user-visible change","cause":"why, for the commit message. State only what changed and why, nothing about testing","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}]}. Only listed editable files. Only address your assigned lane. The sources are current. Ignore older problems in test titles if already resolved. Keep edits minimal. Never repeat identical find and replace. JSON escape newlines. No edits to tests, configuration or requirements. Return empty edits if unsupported. If the cause is in a file you cannot see, return {"need":["relative/path"]} with up to 6 listed paths instead.'
-const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 24 steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. The operation back takes nothing and uses the browser Back button. An optional "viewport":"phone" on the test runs it at 390x844 pixels. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
+const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. enter presses Enter on the element. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 40 steps, and never drop a criterion to save steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. The operation back takes nothing and uses the browser Back button. The operation reload takes nothing and loads the current page again. When an address contains an id you cannot know, use remember with a short name such as "request" as value while the page is open. Later goto or url with the value "{request}" uses that address. Prefer this over several back steps. Waiting is built in. Assert the text a person sees, not a control that only shows on hover. An optional "viewport":"phone" on the test runs it at 390x844 pixels. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
 const lanes={
   builder:'Repair the documented, reproduced failure. Check every later assertion too. The run stops at the first discrepancy. Supply the entire fix for this one behavior against the original source even on retry. Preserve the passing control.',
   architect:'Remove duplicate function logic, cycles or excessive branching as indicated by measurements. Preserve exports. For equivalent functions keep one implementation and let the other call it.',
@@ -231,13 +231,16 @@ async function engineeringRound(env,state){
     const input={focus:profile.focus,task,assessment:measured,visual:role==='ux'?visual:undefined,history:team.history,sources:relevant,editable:allowed}
     if(role==='builder')Object.assign(input,{plan:task,...(suiteFailed?{}:{primary:tests[0],control:tests[1]}),failure:first,baselineSuite,repeatSuite})
     let previous,combined,requests=0
+    const touched=new Set()
     for(let attempt=0;attempt<(feature?4:large?3:2)||combined;attempt++){
       const fix=combined||await ask(role,feature?building:lanes[role]+' Work on this task alone. Every changed region must be necessary to pass the primary test or directly improve a measured target. Separate independent concerns. '+proposal,{...input,previous},role==='ux'?run+'/before-mobile.png':role==='builder'&&browser?run+'/before.png':undefined)
       combined=undefined
       if(feature&&Array.isArray(fix.create)&&fix.create.length)fix.edits=[...(Array.isArray(fix.edits)?fix.edits:[]),...fix.create.slice(0,16).map(x=>({file:x?.file,create:x?.content}))]
       if(Array.isArray(fix.need)&&!fix.edits?.length&&requests<(feature?7:5)){
         requests++;attempt--
-        wanted=[...new Set([...wanted,...fix.need.filter(f=>typeof f==='string'&&Object.hasOwn(files,f))])].slice(-14)
+        wanted=[...new Set([...wanted,...fix.need.filter(f=>typeof f==='string'&&Object.hasOwn(files,f))])]
+        // Files it already changed stay in view. Older reading makes room first.
+        const keep=new Set([...plan.files,...touched]);while(wanted.length>24){const i=wanted.findIndex(f=>!keep.has(f));if(i<0)break;wanted.splice(i,1)}
         gather();Object.assign(input,{sources:relevant,editable:allowed})
         const missing=fix.need.filter(f=>!Object.hasOwn(relevant.excerpt,f))
         input.request=(missing.length?'Not available: '+missing.join(', ')+'. ':'')+(requests<(feature?7:5)?((feature?7:5)-requests)+' more file requests possible.':'No more file requests. Return edits now.')
@@ -299,6 +302,7 @@ async function engineeringRound(env,state){
             note('Revising','Testing complementary corrections together on a fresh copy')
           }
         }
+        for(const x of fix.edits)if(Object.hasOwn(files,x.file)){touched.add(x.file);if(!wanted.includes(x.file))wanted.push(x.file)}
         previous={rejected:fix.edits,serverErrors:e.serverErrors,reason:e.message,failedStep:e.step,page:e.page}
         actions.push({role,status:'rejected',reason:e.message})
         tell('Tester','The change was rejected. '+e.message)
