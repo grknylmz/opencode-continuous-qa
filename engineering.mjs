@@ -17,7 +17,7 @@ const lanes={
   performance:'Reduce measured startup cost. Prefer adding defer to the existing script tag in place. If code touches the DOM inside a load or DOMContentLoaded listener, preserve the listener and minimize only the repeated work inside it. Each edit must also function independently. Do not change unrelated imports, exports or formatting. blockingScripts counts synchronous external scripts in head. replacementWrites counts node replacements up to load. Keep the final content. Address any remaining synchronous head scripts with safe defer when compatible. For benchmark reduce median cost by at least 10%. For scriptBytes save at least 5% and 1024 bytes.'
 }
 const building='Build this backlog item completely, so that every acceptance criterion holds for a real user. The acceptance test in primary was written first and fails because the item does not exist yet. Make it pass without weakening it. Follow the conventions, components, styling and wording of the surrounding code. Handle loading, empty and error states where they apply, keyboard use, and phone width. Build only what the criteria ask for. Return {"summary":"imperative commit title under 65 characters","cause":"what now exists and how it works, for the commit message, nothing about testing","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}],"create":[{"file":"new/relative/path.tsx","content":"complete file"}]}. Edit only listed editable files. Create new files where the project would put them. No tests, configuration, migrations, credentials or sign-in code. JSON escape newlines. If you need to see other files, return {"need":["relative/path"]} with up to 6 listed paths instead. If it cannot be built within these rules, return no edits and explain in cause.'
-const approving='Return {"accept":true,"reason":"...","missing":["..."]}. Review a new feature. Accept only if every acceptance criterion holds in the code and in the screenshots, not only in the test, if it follows the conventions of the project, handles errors and phone width sensibly, and changes nothing unrelated. Reject placeholders, fake data, code written only to satisfy the test, security problems and unfinished parts. Name what is missing precisely, because the builder gets your reason.'
+const approving='Return {"accept":true,"reason":"...","missing":["..."]}. Review a new feature. Accept only if every acceptance criterion holds in the code and in the screenshots, not only in the test, if it follows the conventions of the project, handles errors and phone width sensibly, and changes nothing unrelated. Reject placeholders, fake data, code written only to satisfy the test, security problems and unfinished parts. Name what is missing precisely, because the builder gets your reason. The factory runs the tests and takes the screenshots, listed in evidence in the order of the images. The builder can only change product code, so missing may list code changes only, never tests or screenshots. Where evidence does not show something, judge the code. List everything that must change at once.'
 const scoping='Return {"directories":["path"],"routes":["/path"],"lanes":["ux"],"reason":"..."}. This is a large project. From the outline choose the directories that implement the user focus, including shared logic it depends on, up to 14 and as specific as possible. Routes are the start pages a user would visit for this focus, up to 12, without dynamic segments. Lanes are the technical audits that serve the focus. Choose from ux, architect and performance. Include architect only if the focus asks for code structure or maintainability.'
 export async function engineer(env){
   const state={}
@@ -230,9 +230,18 @@ async function engineeringRound(env,state){
     gather()
     const input={focus:profile.focus,task,assessment:measured,visual:role==='ux'?visual:undefined,history:team.history,sources:relevant,editable:allowed}
     if(role==='builder')Object.assign(input,{plan:task,...(suiteFailed?{}:{primary:tests[0],control:tests[1]}),failure:first,baselineSuite,repeatSuite})
-    let previous,combined,requests=0
-    const touched=new Set()
-    for(let attempt=0;attempt<(feature?4:large?3:2)||combined;attempt++){
+    let previous,combined,requests=0,reviews=0
+    const touched=new Set(),draft=root+'/drafts/'+plan.id+'.json'
+    if(feature){
+      // A second attempt continues from the best earlier build.
+      const old=read(draft,null)
+      if(old?.edits?.length){
+        previous={rejected:old.edits,reason:'From an earlier attempt. Continue from these edits. '+old.reason}
+        wanted=[...new Set([...wanted,...old.edits.map(x=>x.file).filter(f=>Object.hasOwn(files,f))])];for(const f of wanted)touched.add(f)
+        gather();Object.assign(input,{sources:relevant,editable:allowed})
+      }
+    }
+    for(let attempt=0;attempt<(feature?4+reviews:large?3:2)||combined;attempt++){
       const fix=combined||await ask(role,feature?building:lanes[role]+' Work on this task alone. Every changed region must be necessary to pass the primary test or directly improve a measured target. Separate independent concerns. '+proposal,{...input,previous},role==='ux'?run+'/before-mobile.png':role==='builder'&&browser?run+'/before.png':undefined)
       combined=undefined
       if(feature&&Array.isArray(fix.create)&&fix.create.length)fix.edits=[...(Array.isArray(fix.edits)?fix.edits:[]),...fix.create.slice(0,16).map(x=>({file:x?.file,create:x?.content}))]
@@ -283,9 +292,11 @@ async function engineeringRound(env,state){
         if(feature){
           // The verifier sends unfinished work straight back to the builder.
           note('Verifier','Reviewing the feature against its acceptance criteria')
-          approved=await ask('verifier',approving,{plan:task,test:tests[0],checks,change:fix.edits,summary:fix.summary,explanation:fix.cause,sources:relevant},[run+'/built.png',run+'/trial-builder-mobile.png'])
+          const shown=await lab.showcase(trial,tests[0],first?.at)
+          approved=await ask('verifier',approving,{plan:task,test:tests[0],checks,evidence:shown.evidence,change:fix.edits,summary:fix.summary,explanation:fix.cause,sources:relevant},shown.images.length?shown.images:[run+'/built.png',run+'/trial-builder-mobile.png'].filter(f=>fs.existsSync(f)))
           if(approved.accept!==true)throw Error('Sent back by the Verifier. '+String(approved.reason)+(approved.missing?.length?' Missing: '+approved.missing.join('; '):''))
         }
+        if(feature)fs.rmSync(draft,{force:true})
         fs.rmSync(candidate,{recursive:true});fs.renameSync(trial,candidate)
         accepted.push(...fix.edits)
         tell('Tester','The change works. '+checks.length+' checks pass'+(passed.status==='passed'?', project tests too':''))
@@ -303,6 +314,10 @@ async function engineeringRound(env,state){
           }
         }
         for(const x of fix.edits)if(Object.hasOwn(files,x.file)){touched.add(x.file);if(!wanted.includes(x.file))wanted.push(x.file)}
+        const sentBack=e.message.startsWith('Sent back')
+        // The build works, only the review is open. That deserves a few more turns.
+        if(sentBack&&reviews<3)reviews++
+        if(feature&&(sentBack||!read(draft,null)?.reviewed))save(draft,{edits:fix.edits,reason:e.message.slice(0,3000),reviewed:sentBack})
         previous={rejected:fix.edits,serverErrors:e.serverErrors,reason:e.message,failedStep:e.step,page:e.page}
         actions.push({role,status:'rejected',reason:e.message})
         tell('Tester','The change was rejected. '+e.message)
@@ -401,5 +416,5 @@ export function retire(team,kept,failed){
 export function keepEvidence(root,run,plan){
   if(!plan.id)return
   const to=root+'/evidence/'+plan.id
-  for(const [from,name] of [['before.png','before.png'],['after-1.png','after.png'],['before-mobile.png','before-phone.png'],['after-mobile.png','after-phone.png'],['test.json','test.json'],['proposal.diff','change.patch'],['change.patch','change.patch']])if(fs.existsSync(run+'/'+from)){fs.mkdirSync(to,{recursive:true});fs.copyFileSync(run+'/'+from,to+'/'+name)}
+  for(const [from,name] of [['before.png','before.png'],['after-1.png','after.png'],['before-mobile.png','before-phone.png'],['after-mobile.png','after-phone.png'],['feature-desktop-after-use.png','after.png'],['feature-phone-before-use.png','after-phone.png'],['test.json','test.json'],['proposal.diff','change.patch'],['change.patch','change.patch']])if(fs.existsSync(run+'/'+from)){fs.mkdirSync(to,{recursive:true});fs.copyFileSync(run+'/'+from,to+'/'+name)}
 }

@@ -134,6 +134,24 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     }
     return checks
   }
+  // Shows a new feature where it is first used, and what it leads to, on both
+  // screen sizes. A start page alone says nothing about a feature.
+  async function showcase(src,test,at){
+    if(!browser||!test.steps||!Number.isInteger(at))return {images:[],evidence:[]}
+    const next=test.steps.findIndex((s,i)=>i>at&&!['text','value','visible','hidden','checked','unchecked','enabled','disabled','contains','fits','url'].includes(s.op))
+    const images=[],evidence=[]
+    for(const [screen,viewport] of [['desktop',undefined],['phone',{width:390,height:844}]]){
+      const end=run+'/feature-'+screen+'-end.png',shots={[at]:{path:run+'/feature-'+screen+'-before-use.png'}}
+      if(next>0)shots[next]={path:run+'/feature-'+screen+'-after-use.png'}
+      let r
+      try{r=await serve(src,null,h=>chromiumRun(browser,{...h,shots},test,end,viewport))}catch(e){r={ok:false,invalid:e.message.slice(0,300)}}
+      const taken=Object.values(shots).filter(s=>s.taken)
+      for(const s of taken){images.push(s.path);evidence.push({image:images.length,screen,shows:s===shots[at]?'just before the feature is first used':'right after the feature was used',scrollsSideways:s.scrollsSideways})}
+      if(next<0||!r.ok){images.push(end);evidence.push({image:images.length,screen,shows:r.ok?'the end of the test':'where the test stopped'})}
+      evidence.push({screen,wholeTestPassed:r.ok===true,...(r.ok?{}:{stoppedAt:test.steps[r.at],problem:r.invalid})})
+    }
+    return {images:images.filter(f=>fs.existsSync(f)),evidence}
+  }
   // Exploration has no expectation. It shows an agent what a few steps lead to.
   async function explore(src,test,label){
     try{
@@ -142,5 +160,5 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
       return {ok:r.ok,at:r.at,problem:r.invalid,page}
     }catch(e){return {ok:false,problem:e.message.slice(0,300)}}
   }
-  return {measure,play,verify,explore}
+  return {measure,play,verify,explore,showcase}
 }

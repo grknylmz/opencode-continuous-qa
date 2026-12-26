@@ -289,6 +289,12 @@ async function drive(page,h,test){
   await page.waitForTimeout(300)
   for(const [index,step] of test.steps.entries()){
     h.onStep?.(index,step)
+    const shot=h.shots?.[index]
+    if(shot){
+      await page.waitForTimeout(700)
+      await page.screenshot({path:shot.path,timeout:15000,animations:'disabled'}).catch(()=>{})
+      shot.taken=true;shot.scrollsSideways=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1).catch(()=>undefined)
+    }
     const s=['goto','url'].includes(step.op)&&places[place(step.value)]?{...step,value:places[place(step.value)]}:step
     if(s.op==='remember'){const u=new URL(page.url());places[s.value]=u.pathname+u.search;continue}
     if(['goto','reload'].includes(s.op)){
