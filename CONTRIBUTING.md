@@ -11,6 +11,7 @@ npm ci --ignore-scripts
 node_modules/.bin/playwright install chromium --only-shell
 npm run typecheck
 npm test
+npm run test:bun
 tests/install-smoke.sh
 ```
 

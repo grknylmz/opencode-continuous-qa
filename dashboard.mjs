@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import {randomUUID} from 'node:crypto'
-import {stripTypeScriptTypes} from 'node:module'
+import module from 'node:module'
 import {act} from './backlog.mjs'
 import {shot,snapshot} from './floor.mjs'
 import {control,engine,home} from './state.mjs'
@@ -10,6 +10,8 @@ export function canAcknowledge(s,id,visible){
   return !!id&&s.request?.ready===true&&s.request.id===id&&
     (visible===true||(s.mode==='team'&&!s.requireFocus))
 }
+// OpenCode runs plugins in Bun, the terminal command runs in Node.
+const plain=text=>process.versions.bun?new Bun.Transpiler({loader:'ts'}).transformSync(text):module.stripTypeScriptTypes(text)
 // The factory floor as a local page. The native panel draws the same view.
 export async function dashboard(dir){
   const token=randomUUID(),owner=randomUUID()
@@ -33,7 +35,7 @@ export async function dashboard(dir){
       const url=new URL(req.url,origin)
       if(req.method==='GET'&&url.pathname==='/')return done(200,fs.readFileSync(engine+'/web/index.html','utf8').replace('/*KEY*/""',JSON.stringify(token)),'text/html')
       if(req.method==='GET'&&url.pathname==='/web.js')return done(200,fs.readFileSync(engine+'/web/web.js'),'text/javascript')
-      if(req.method==='GET'&&url.pathname==='/floor.js')return done(200,stripTypeScriptTypes(fs.readFileSync(engine+'/gui/floor.ts','utf8')),'text/javascript')
+      if(req.method==='GET'&&url.pathname==='/floor.js')return done(200,plain(fs.readFileSync(engine+'/gui/floor.ts','utf8')),'text/javascript')
       const icon=/^\/icons\/(sf-[a-z]+)\.svg$/.exec(url.pathname)
       if(req.method==='GET'&&icon&&fs.existsSync(engine+'/gui/icons/'+icon[1]+'.svg'))return done(200,fs.readFileSync(engine+'/gui/icons/'+icon[1]+'.svg'),'image/svg+xml')
       const picture=/^\/shot\/(\d+)\/([a-z-]+)$/.exec(url.pathname)

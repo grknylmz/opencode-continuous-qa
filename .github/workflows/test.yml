@@ -21,4 +21,5 @@ jobs:
       - run: node_modules/.bin/playwright install chromium --only-shell
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:bun
       - run: tests/install-smoke.sh
