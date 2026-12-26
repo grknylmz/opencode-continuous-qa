@@ -23,7 +23,7 @@ export function regions(parent,trial,edits){
       }})
     }
   }
-  if(!chunks.length||chunks.length>16)throw Error('Propose a smaller, focused change')
+  if(!chunks.length||chunks.length>30)throw Error('Propose a smaller, focused change')
   return chunks
 }
 export async function prove({role,run,parent,trial,edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior,next,gains,trim=false}){
@@ -35,10 +35,22 @@ export async function prove({role,run,parent,trial,edits,first,suiteFailed,basel
       if(src!==parent){fs.cpSync(trial,src,{recursive:true});chunk.restore(src)}
       const record={file:chunk.file,line:chunk.line}
       if(role==='fixer'){
-        const result=suiteFailed?(src===parent?baselineSuite:await existing(src)):(src===parent?first:await play(src,tests[0],'omit-'+i))
-        if(suiteFailed?result.status!=='failed':result.ok!==false||result.errors||result.invalid)
+        let result
+        // Leaving out an import or a helper can stop the whole page. That also
+        // shows the region is needed, unless the environment itself failed.
+        try{result=suiteFailed?(src===parent?baselineSuite:await existing(src)):(src===parent?first:await play(src,tests[0],'omit-'+i))}
+        catch(e){
+          if(e.provider||/readiness|Cancelled/.test(e.message))throw e
+          result={ok:false,coupled:true,problem:e.message.slice(0,300)}
+        }
+        const needed=suiteFailed?result.status==='failed'||result.coupled:result.ok===false||result.errors>(first?.errors||0)
+        if(!needed&&trim&&src!==parent){
+          chunk.restore(trial)
+          return {removed:record}
+        }
+        if(!needed)
           throw Error('Remove unrelated change at '+chunk.file+':'+chunk.line+'. The reproduced failure does not require it.')
-        record.failure=result
+        record.failure={...result,page:undefined}
       }else{
         let without=src===parent?prior:(await measure(src,'omit-'+i)).metrics
         // A helper extraction may span non-adjacent lines. A broken half of the

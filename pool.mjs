@@ -3,7 +3,7 @@ import path from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {hash,read,save} from './state.mjs'
-import {dependencies,restricted} from './workspace.mjs'
+import {dependencies,diagnostic,restricted} from './workspace.mjs'
 import {freePort,ready} from './web.mjs'
 
 // Keeps a few sandboxed copies of the project warm across rounds. Starting a
@@ -96,6 +96,15 @@ export function createPool({root,dir,profile,track=c=>c}){
       if(dead||changed.some(f=>/(^|\/)(package(-lock)?\.json|next\.config\.\w+|vite\.config\.\w+|drizzle\/)/.test(f)))await start(s)
       else if(changed.length)await wait(1500) // Let the development server notice the edit.
       return s.origin
+    },
+    // Server errors logged during a check explain a failed page better than its status.
+    mark:name=>fs.statSync(home+'/'+name+'.log',{throwIfNoEntry:false})?.size||0,
+    errors(name,from){
+      const file=home+'/'+name+'.log'
+      if(!fs.existsSync(file))return
+      const text=fs.readFileSync(file).subarray(from).toString().replace(/\x1b\[[0-9;]*m/g,'')
+      const found=[...new Set(text.split('\n').filter(l=>/⨯|\b\w*Error: |Module not found|Parsing .* failed/.test(l)&&!/aborted|ECONNRESET/.test(l)).map(l=>l.trim().slice(0,300)))]
+      return found.length?diagnostic(found.slice(0,8).join('\n')):undefined
     },
     async workspace(name,src){await sync(name,src);return slots.get(name).cwd},
     close(){for(const s of slots.values())stop(s);fs.rmSync(pids,{force:true})}

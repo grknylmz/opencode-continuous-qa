@@ -28,6 +28,22 @@ test('one multi-region replacement cannot bundle unrelated fixes',async t=>{
   assert.equal(proof[0].failure.ok,false)
   assert.ok(!fs.existsSync(root+'/scratch-omit'))
 })
+test('a region whose removal breaks the page is needed, and an unneeded one is trimmed from a repair',async t=>{
+  const root=tmp(t),parent=root+'/parent',trial=root+'/trial'
+  for(const d of [parent,trial])fs.mkdirSync(d)
+  fs.writeFileSync(parent+'/a.js','// import\n// gap\nold\n// gap\nside\n');fs.writeFileSync(trial+'/a.js','import helper\n// gap\nhelper\n// gap\nchanged\n')
+  const play=async dir=>{
+    const s=fs.readFileSync(dir+'/a.js','utf8')
+    if(/^helper$/m.test(s)&&!s.includes('import helper'))throw Error('Preview did not load. Server: helper is not defined')
+    return {ok:/^helper$/m.test(s)}
+  }
+  const opts={parent,trial,role:'fixer',edits:[{file:'a.js'}],tests:[{}],run:root,first:{ok:false},play,trim:true}
+  assert.equal((await prove(opts)).removed.line,5)
+  const {proof}=await prove(opts)
+  assert.equal(proof.length,2);assert.equal(proof[0].failure.coupled,true)
+  assert.match(fs.readFileSync(trial+'/a.js','utf8'),/side/)
+  await assert.rejects(prove({...opts,play:async()=>{throw Error('Local server failed readiness')}}),/readiness/)
+})
 test('unmeasured side edits are rejected, two contributing changes are isolated',async t=>{
   const root=tmp(t),parent=root+'/parent',trial=root+'/trial'
   for(const d of [parent,trial])fs.mkdirSync(d)

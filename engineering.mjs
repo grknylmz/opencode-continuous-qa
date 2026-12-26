@@ -243,7 +243,7 @@ async function engineeringRound(env,state){
           if(next.controls<measured.controls)throw Error('Visible mobile control count decreased')
           gains=guard(measured.metrics,next.metrics,role)
           guard(start.metrics,next.metrics,role==='fixer'?role:undefined)
-          evidenceOfChange=await prove({role,run,parent:candidate,trial,edits:fix.edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior:measured.metrics,next:next.metrics,gains,trim:removed.length<10})
+          evidenceOfChange=await prove({role,run,parent:candidate,trial,edits:fix.edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior:measured.metrics,next:next.metrics,gains,trim:removed.length<16})
           if(!evidenceOfChange.removed)break
           removed.push(evidenceOfChange.removed)
           note('Revising','Removed an unnecessary edit. Rechecking the smaller change.')
@@ -264,7 +264,7 @@ async function engineeringRound(env,state){
         if(e.provider)throw e
         if(attempt>=1&&role==='fixer'&&previous?.reason.startsWith('Regression in ')&&e.message.startsWith('Regression in ')){
           const edits=[...previous.rejected,...fix.edits]
-          if(edits.length<=10&&new Set(edits.map(x=>JSON.stringify([x.file,x.find]))).size===edits.length){
+          if(edits.length<=24&&new Set(edits.map(x=>JSON.stringify([x.file,x.find]))).size===edits.length){
             combined={edits,cause:'Retested complementary edits for '+tests[0].title}
             note('Revising','Testing complementary corrections together on a fresh copy')
           }

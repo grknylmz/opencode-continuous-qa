@@ -41,9 +41,18 @@ const outcomes=(r,warm)=>JSON.stringify((r.checks||[]).map(c=>warm&&['url','cont
 export function laboratory({run,root,profile,files,browser,onCopy,processFor,execute,note,pool,viewer=()=>true,scope=()=>[]}){
   async function serve(src,test,fn,slot){
     if(pool){
-      const origin=await pool.backend(slot||(/\/(candidate|base)$/.test(src)?'stable':'work'),src)
+      const name=slot||(/\/(candidate|base)$/.test(src)?'stable':'work')
+      const origin=await pool.backend(name,src),from=pool.mark?.(name)
       const h=await host(src,profile,test,processFor,origin)
-      try{return await fn(h)}finally{h.close()}
+      try{
+        const result=await fn(h)
+        if(result?.ok===false){const problem=pool.errors?.(name,from);if(problem)result.serverErrors=problem}
+        return result
+      }catch(e){
+        const problem=pool.errors?.(name,from)
+        if(problem)e.message+='. Server: '+problem.slice(0,900)
+        throw e
+      }finally{h.close()}
     }
     return onCopy(src,'replay',async cwd=>{
       const h=await host(cwd,profile,test,processFor)

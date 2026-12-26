@@ -75,7 +75,7 @@ export function outline(files){
   return {source:Object.keys(files).filter(f=>sourceExt.test(f)).length,directories:Object.entries(count).sort((a,b)=>b[1]-a[1]).slice(0,500).map(([d,n])=>d+' ('+n+')'),routes:routes.slice(0,300)}
 }
 export function applyEdits(folder,files,edits){
-  if(!Array.isArray(edits)||!edits.length||edits.length>10)throw Error('Require 1–10 exact replacements')
+  if(!Array.isArray(edits)||!edits.length||edits.length>24)throw Error('Require 1–24 exact replacements')
   for(const {file,find,replace} of edits){
     if(typeof file!=='string'||path.isAbsolute(file)||file.split('/').includes('..')||!Object.hasOwn(files,file)||!editable(file)||typeof find!=='string'||!find.trim()||typeof replace!=='string'||replace===find||replace.length>10000||secret.test(replace))throw Error('Disallowed edit to '+String(file))
     const f=path.join(folder,file)
