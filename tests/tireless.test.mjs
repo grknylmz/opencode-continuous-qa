@@ -7,7 +7,7 @@ import {execFileSync,spawn} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {chromium} from 'playwright'
 import {control,engine,home,pulseAll,read,save} from '../state.mjs'
-import {chromiumRun,host,validate} from '../web.mjs'
+import {describe,chromiumRun,host,validate} from '../web.mjs'
 import {context,snapshot} from '../workspace.mjs'
 import {trimBank} from '../engineering.mjs'
 
@@ -66,6 +66,9 @@ test('a signed-in test follows links, reloads and unique records, in Chromium an
   assert.equal((await run(back)).ok,true);assert.equal((await staged(back)).ok,true)
   assert.throws(()=>validate({...back,viewport:'tv'}),/viewport/)
   // Enter presses links, and a test can return to an address it could not know.
+  const page=await browser.newPage();await page.setContent('<button>Save</button><button style="opacity:0">Copy</button>')
+  const {controls}=await page.evaluate(describe);await page.close()
+  assert.match(controls[1],/not shown now/);assert.doesNotMatch(controls[0],/not shown/)
   const again=validate({title:'again',steps:[{op:'goto',value:'/list'},{op:'remember',value:'record'},{op:'enter',selector:'a:text("Back home")'},{op:'visible',selector:'form'},{op:'goto',value:'{record}'},{op:'url',value:'{record}'},{op:'url',value:'/list'},{op:'reload'},{op:'visible',selector:'a:text("Back home")'}]})
   const e=await run(again),g=await staged(again)
   assert.equal(e.ok,true,JSON.stringify(e));assert.equal(g.ok,true,JSON.stringify(g));assert.deepEqual(g.checks,e.checks)

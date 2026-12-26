@@ -153,13 +153,13 @@ async function engineeringRound(env,state){
     note('Designer',plan.title||plan.journey,{next:plan.queue[0]?.title||plan.next})
     const testRequest=''+(feature?'This item is a feature that does not exist yet. Primary is its acceptance test. It must cover the criteria through visible labels and results, fail today only because the feature is missing, and pass once it is built. Address new controls by their visible text or accessible label as named in the criteria, never by invented ids or classes. ':'')+'Return {"primary":TEST,"adjacent":TEST}. For measured technical work return an ordinary passing smoke test of documented behavior and a control. The runner independently audits metrics. For a behavioral task test ONLY the current journey with primary. Do not assert incidental headings, spacing or styling. Assert every documented outcome of the action including each changed field. Choose a distinct known passing control for adjacent. Do not test unrelated reported defects. Derive exact expected values from requirements. The title states the journey and expected outcome. '+(browser?schema:'Each TEST is {"title":"...","input":"a single CLI argument","expected":"exact trimmed stdout","exit":0}.')
     const explore=' If you cannot see the controls or states this journey needs, first return {"explore":{"route":"/path","steps":[...]}} with the same step operations. You then receive the resulting page. Explore until you know the exact selectors, then return the tests.'
-    const tries=large?4:2,observations=[]
+    const tries=large?4:2,most=large?9:5,observations=[]
     let feedback,looks=0,turns=0
     for(let i=0;i<tries;){
       try{
         const reuse=!i&&(plan.lane||plan.covered===true)&&team.tests.length>=2
-        const pair=reuse?{primary:team.tests[0],adjacent:team.tests[1]}:await ask('designer',testRequest+(browser&&looks<5?explore:''),{plan:task,startPage:route||profile.route||'/',warmServer:pool?'Records from earlier tests persist. Create your own with {unique}. Never assume empty lists or exact totals.':undefined,sources,view,observations,feedback,passingControls:team.tests.slice(0,2)})
-        if(browser&&pair.explore&&looks<5){
+        const pair=reuse?{primary:team.tests[0],adjacent:team.tests[1]}:await ask('designer',testRequest+(browser&&looks<most?explore:''),{plan:task,startPage:route||profile.route||'/',warmServer:pool?'Records from earlier tests persist. Create your own with {unique}. Never assume empty lists or exact totals.':undefined,sources,view,observations,feedback,passingControls:team.tests.slice(0,2)})
+        if(browser&&pair.explore&&looks<most){
           looks++
           const steps=Array.isArray(pair.explore.steps)?pair.explore.steps:[]
           note('Designer','Looking at the page before writing the test · '+looks)

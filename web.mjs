@@ -271,7 +271,7 @@ export function describe(){
   return {url:location.pathname+location.search,title:document.title,body:document.body.innerText.slice(0,5000),regions:[...document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[role=alert],[role=status],h1,h2,h3,main,nav')].filter(seen).slice(0,40).map(x=>x.outerHTML.slice(0,x.outerHTML.indexOf('>')+1).replace(/ (class|style)="[^"]*"/g,'').slice(0,160)+(/^H\d$/.test(x.tagName)||x.getAttribute('role')==='alert'?x.innerText.slice(0,120):'')),controls:[...document.querySelectorAll('input,button,textarea,select,a[href],[role=button],[role=tab],[role=menuitem],[contenteditable=true]')].filter(seen).slice(0,110).map(x=>{
     const c=x.cloneNode(false);for(const a of [...c.attributes])if(a.name==='class'||a.name==='style'||a.value.length>120)c.removeAttribute(a.name)
     const label=[...(x.labels||[])].map(l=>l.innerText.trim()).join(' '),text=(x.innerText||'').trim().replace(/\s+/g,' ').slice(0,80)
-    return c.outerHTML.replace(/<\/\w+>$/,'').slice(0,240)+text+(label?' [label: '+label.slice(0,80)+']':'')+(x.tagName==='SELECT'?' [options: '+[...x.options].slice(0,12).map(o=>o.value).join(' | ')+']':'')
+    return c.outerHTML.replace(/<\/\w+>$/,'').slice(0,240)+text+(label?' [label: '+label.slice(0,80)+']':'')+(getComputedStyle(x).opacity==='0'?' [not shown now, for example only on hover. Tests cannot use it]':'')+(x.tagName==='SELECT'?' [options: '+[...x.options].slice(0,12).map(o=>o.value).join(' | ')+']':'')
   })}
 }
 async function look(page){
