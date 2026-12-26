@@ -138,7 +138,7 @@ export async function audit(browser,h,image,{route,distinct=false}={}){
       }
       return {metrics:{smallTargets:kinds(small),overflowPixels:Math.max(0,document.documentElement.scrollWidth-innerWidth),
         blockingScripts:scripts.length,scriptBytes:assets.reduce((n,r)=>n+r.encodedBodySize,0),replacementWrites:window.__qaCount||0},
-        hints:[...scripts,...small].map(e=>e.outerHTML.slice(0,160)).slice(0,10),overflow,controls:controls.length,
+        hints:[...scripts,...small].map(e=>e.outerHTML.slice(0,160)).slice(0,10),overflow,controls:kinds(controls),
         timing:{domReadyMs:performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd}}
     },distinct)
     let unnamed=0

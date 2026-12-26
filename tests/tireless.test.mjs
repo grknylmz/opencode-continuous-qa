@@ -75,6 +75,21 @@ test('files with credentials can run in the sandbox but never reach an agent',t=
   const seen=context(d,files,'chat',{files:['fixture.js']})
   assert.deepEqual(Object.keys(seen.excerpt).sort(),['[...path]/route.js','app.js']);assert.ok(!seen.paths.includes('fixture.js'))
 })
+test('versions are measured on one warm server, by kind of control and not by row',async t=>{
+  const d=temp(t),browser=await chromium.launch(),rows={stable:5,work:1},asked=[]
+  const servers={}
+  for(const name of ['stable','work']){
+    const s=http.createServer((q,r)=>{r.setHeader('content-type','text/html');r.end('<!doctype html><meta name="viewport" content="width=device-width"><button class="new">New</button>'+'<a class="row" href="/x">Item</a>'.repeat(rows[name]++))})
+    await new Promise(r=>s.listen(0,'127.0.0.1',r));servers[name]=s
+  }
+  t.after(async()=>{for(const s of Object.values(servers)){s.close();s.closeAllConnections()}await browser.close()})
+  const {laboratory}=await import('../lab.mjs')
+  for(const x of ['candidate','trial'])fs.mkdirSync(d+'/'+x)
+  const pool={backend:async name=>{asked.push(name);return 'http://127.0.0.1:'+servers[name].address().port}}
+  const lab=laboratory({run:d,root:d,profile:{serve:['x']},files:{},browser,pool,note(){}})
+  const before=await lab.measure(d+'/candidate','before'),after=await lab.measure(d+'/trial','after')
+  assert.deepEqual(asked,['work','work']);assert.equal(before.controls,2);assert.equal(after.controls,2)
+})
 test('the saved bank keeps fix tests longest',()=>{
   const bank=[{n:0},{n:1},{n:2,fix:true},{n:3},{n:4,fix:true}]
   assert.deepEqual(trimBank(bank,4).map(x=>x.n),[0,1,2,4]);assert.deepEqual(trimBank(bank,3).map(x=>x.n),[0,1,2])

@@ -39,9 +39,9 @@ const volatile=['blockingScripts','replacementWrites','scriptBytes']
 // Addresses and surrounding text can contain record IDs and times on a warm server.
 const outcomes=(r,warm)=>JSON.stringify((r.checks||[]).map(c=>warm&&['url','contains'].includes(c.op)?[c.index,c.ok]:c))
 export function laboratory({run,root,profile,files,browser,onCopy,processFor,execute,note,pool,viewer=()=>true,scope=()=>[]}){
-  async function serve(src,test,fn){
+  async function serve(src,test,fn,slot){
     if(pool){
-      const origin=await pool.backend(/\/(candidate|base)$/.test(src)?'stable':'work',src)
+      const origin=await pool.backend(slot||(/\/(candidate|base)$/.test(src)?'stable':'work'),src)
       const h=await host(src,profile,test,processFor,origin)
       try{return await fn(h)}finally{h.close()}
     }
@@ -53,7 +53,8 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
   async function measure(src,label,route){
     const out=architecture(src,files,scope())
     if(browser){
-      const mobile=await serve(src,null,h=>audit(browser,h,run+'/'+label+'-mobile.png',{route,distinct:!!pool}))
+      // Compare versions on one server. Two servers hold different records.
+      const mobile=await serve(src,null,h=>audit(browser,h,run+'/'+label+'-mobile.png',{route,distinct:!!pool}),'work')
       if(pool||profile.serve)for(const k of volatile)delete mobile.metrics[k]
       Object.assign(out.metrics,mobile.metrics)
       out.controls=mobile.controls;out.timing=mobile.timing;out.hints.push(...mobile.hints)
