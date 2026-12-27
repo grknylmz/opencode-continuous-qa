@@ -116,7 +116,7 @@ test('an old daily cap no longer blocks a round',async t=>{
   save(root+'/budget.json',{day:new Date().toISOString().slice(0,10),calls:500})
   execFileSync(process.execPath,[engine+'/worker.mjs',dir,'test'],{timeout:10000,stdio:'pipe'})
   assert.equal(read(root+'/control.json').mode,'complete')
-  assert.match(read(root+'/status.json').detail,/Set route for static HTML/)
+  assert.match(read(root+'/status.json').detail,/OpenCode was not found/)
   assert.equal(fs.existsSync(root+'/lock.json'),false)
 })
 test('a mobile-titled regression also runs against the phone viewport',async t=>{

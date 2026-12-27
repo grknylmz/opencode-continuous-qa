@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the real factory on a copy of the demo with a scripted model, and prints
 # the address of its floor. Costs nothing. Press Ctrl+C to end it.
+# REHEARSAL_SESSIONS=2 lets two sessions build at the same time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d); work=$(cd "$work" && pwd -P); trap 'kill 0 2>/dev/null; rm -rf "$work"' EXIT
@@ -18,6 +19,7 @@ import {act} from './backlog.mjs'
 import {home} from './state.mjs'
 const dir=process.argv[2]
 if(process.env.REHEARSAL_ADD)act(home(dir),{op:'add',text:process.env.REHEARSAL_ADD})
+if(process.env.REHEARSAL_SESSIONS)control(dir,{action:'sessions',count:Number(process.env.REHEARSAL_SESSIONS)})
 control(dir,{action:'team',model:'rehearsal/scripted',focus:'Fix the reported defects and offer gift wrapping',owner:'desktop:rehearsal'})
 setInterval(()=>pulseAll('desktop:rehearsal'),2000)
 console.log('Floor: '+(await dashboard(dir)).url)

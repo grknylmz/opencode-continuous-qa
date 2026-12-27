@@ -35,12 +35,37 @@ Then restart Desktop and approve the panel under **Settings > Extensions > Plugi
 | `/factory <goal>` | Start the factory, or restart it with a new goal. Verified work is kept. |
 | `/factory` | Resume a paused run, or follow a running one in this chat. |
 | `/factory-add <item>` | Put a feature, bug or check at the top of the backlog. |
-| `/factory-status` | What is in production, shipped, waiting for you or blocked. |
+| `/factory-sessions <1 to 3>` | How many sessions build at the same time. See [Parallel sessions](#parallel-sessions). |
+| `/factory-status` | What is in production, shipped, waiting for you or blocked. Also opens the **Status** page in the panel. |
 | `/factory-stop` | Stop. The backlog and all work are kept. |
 
 The factory uses the model of the session where you start it. If that model is not known yet, it asks you in the chat.
 
 The **Software Factory** panel shows the production line, each agent with its own live log, and the backlog. Select an agent to read its log or open its session. Select an item for its acceptance criteria, screenshots before and after, and the changed code. Without the panel, the same progress streams into the chat.
+
+### Parallel sessions
+
+The factory normally builds one item at a time. `/factory-sessions 2`, or **Parallel sessions** in the panel, lets several sessions work on the same goal, each on an item of its own. Select a session in the panel to see its agents. You can change the number at any time. A session that is no longer wanted finishes and ships its item first.
+
+- Each session has its own branch, worktree and app server. They share the backlog, the saved tests and the records.
+- Items that touch the same files, or that build on work another session has not shipped yet, wait. So a backlog about one file gains nothing.
+- Sessions ship one after another. Each merges the work of the others and repeats all checks before it ships.
+- A further session needs about 10 GB of free memory if the project runs on a development server, otherwise about 2 GB. Without that it waits and says so.
+- Expect less than double the speed and up to double the model use per hour with two sessions.
+
+This needs a project with its own Git repository.
+
+### Review what was done
+
+The **Status** page lists the work by day, newest first. Filter it by result or agent, or search it. Open an item to see:
+
+- **Who did what:** each agent with its model, time, duration, answer and reasons. In the panel you can also open its session.
+- **Every attempt**, including failed ones and those the Verifier sent back, each with its own screenshots and code.
+- The checks, the Verifier's reasoning, measurements, commit, and when you approved it.
+
+**Save report** writes the item, with its screenshots and code, to one HTML file. The panel saves it in `~/Downloads`.
+
+The factory keeps the records of the **last 20 finished items** and permanently deletes older ones with their screenshots. Save a report first if you need one for longer. Work that is waiting, in production or needs you does not count and is not deleted. Commits stay in Git.
 
 ![A finished feature with criteria, screenshots and code, waiting for Ship](docs/item.jpg)
 
@@ -49,7 +74,7 @@ The **Software Factory** panel shows the production line, each agent with its ow
 | Agent | Job |
 | --- | --- |
 | Scout | Explores the project behind your goal and fills the backlog. |
-| Planner | Turns an item you added into a journey with acceptance criteria. |
+| Planner | Turns an item you added into a journey with acceptance criteria. Decides how to go on when an item fails. |
 | Test Designer | Writes the test before the code exists. |
 | Builder | Writes the code, including new files. |
 | Tester | Runs the app in a sandbox and the tests in a real browser. A program, not a model. |
@@ -58,24 +83,39 @@ The **Software Factory** panel shows the production line, each agent with its ow
 | Shipper | Commits and merges. A program, not a model. |
 | UX, Architect, Performance | Take measured problems: narrow layouts, duplicate code, slow loading. |
 
-An item moves through **Plan, Test first, Build, Inspect, Approve** and **Ship**. Its test must fail before the build and pass after it, and every earlier test and the project's own tests must still pass. For fixes, the factory also removes each changed part in turn to see whether it was needed. When the Verifier sends a feature back, the Builder gets the reason and up to three extra turns. A later attempt continues from the best earlier build instead of starting over. After two failed attempts an item moves to **Needs you**, with the reason, and the next one starts. These checks lower the risk. They do not replace your review.
+An item moves through **Plan, Test first, Build, Inspect, Approve** and **Ship**. Its test must fail before the build and pass after it, and every earlier test and the project's own tests must still pass. For fixes, the factory also removes each changed part in turn to see whether it was needed. When the Verifier sends a feature back, the Builder gets the reason and up to three extra turns. A later attempt continues from the best earlier build instead of starting over. These checks lower the risk. They do not replace your review.
+
+### When an item fails
+
+A failed item gets a second attempt. After that the Planner reads every attempt, every rejected test and the log, and decides:
+
+- **Try it differently**, with specific instructions for the Test Designer and the Builder.
+- **Rewrite or split it**, if the criteria were unclear, too large or not testable.
+- **Set it aside**, with the reason. It appears under **Set aside**, never as passed. You can retry it, but you do not have to.
+- **Ask you**, only about what the product should do, missing access, or something that is hard to undo.
+
+The Planner can send an item back to work twice. If it still fails, it is set aside or becomes a question. This also applies to items you added.
+
+A question appears under **Needs you** with two to four answers and a recommendation. Choose one or write your own. The item then moves to the front of the backlog. Other items continue while a question waits. The exception is your project's own tests: if the factory cannot repair them, it asks you and waits, because nothing can be verified until they pass.
 
 ### What the browser tests can do
 
-Tests use the app through its visible controls, with up to 40 steps each. They can fill forms, click, press Enter on buttons and links, go back, reload, and return to an address they visited earlier, such as a record they just created. That lets them check that saved work is still there after a reload.
+Tests use the app through its visible controls, with up to 40 steps each. They can fill forms, click, press Enter on buttons and links, go back, reload, and return to an address they visited earlier, such as a record they just created. They can also remember a text the program wrote, such as generated content, and compare it later. That lets them check that saved work is still there after a reload.
 
 Controls that only appear on hover cannot be tested. File uploads, downloads and external services are not supported either. See [Scope](docs/configuration.md#scope).
 
+If a part of an item cannot be tested this way, the factory still builds it and the Verifier reviews that part in the code. The item then names it under **Not covered by a test**, and the change waits for your Ship.
+
 ## How items ship
 
-The factory works in its own Git worktree on a branch named `factory/<goal>`. Your checkout is not touched while it works.
+The factory works in its own Git worktree on a branch named `factory/<goal>`. Further sessions add `-session-2` or `-session-3` to the name. Your checkout is not touched while it works.
 
 - **Bug fixes and improvements** merge into your local branch once they pass.
 - **Features** wait under **To approve** until you select **Ship**. Later work builds on them, so it waits too.
 - New commits on your branch are merged in between items. An agent resolves conflicts, and all checks must pass afterwards.
 - Uncommitted edits are never stashed or overwritten. If they touch the same files, shipping waits until you commit them.
 
-The receiving branch is the one checked out in the project folder. Set `"target"` in the [project settings](docs/configuration.md) to choose another, or `"deliver": false` to only produce patches. Folders without their own Git repository always produce patches.
+The receiving branch is the one checked out in the project folder. Set `"target"` in the [project settings](docs/configuration.md) to choose another, or `"deliver": false` to only produce patches. Folders without their own Git repository change only when you select Ship. If a project cannot run on your Mac, its changes are marked as not tested and also wait for Ship.
 
 A stalled or killed worker is replaced and continues with its saved item. When Desktop closes, work stops within about 15 seconds and continues after Desktop opens again.
 
@@ -97,6 +137,7 @@ Run these in the project directory.
 | `oc-factory team provider/model "goal"` | Start the factory. It needs Desktop to stay open. |
 | `oc-factory sprint provider/model "goal"` | Build one item and exit. |
 | `oc-factory add "item"` | Add to the backlog. |
+| `oc-factory sessions 2` | Set how many sessions build at the same time. |
 | `oc-factory dashboard` | Print the address of the floor as a local page. |
 | `oc-factory status` | Print the state as JSON. |
 | `oc-factory finish` | Ship everything that is waiting. |
@@ -117,7 +158,8 @@ Version 4 replaces Continuous QA. The installer moves its projects, tests and hi
 | No panel | Approve it under **Settings > Extensions > Plugins**. Desktop asks again after an update. |
 | "No credit left" | The model account needs credit, or start again from a session with another model. |
 | Work is verified but not shipped | Commit your own edits to the files the floor names. Shipping retries by itself. |
-| An item needs you | Open it to read the reason, then retry it or describe it more precisely. |
+| An item needs you | Open it and choose or write an answer. |
+| An item was set aside | Open it to read the reason. Retry it if you still want it, or add it again in other words. |
 | The app does not start | Add a `serve` command to the [project settings](docs/configuration.md). |
 
 [Contributing](CONTRIBUTING.md) covers development. Released under the [MIT License](LICENSE).

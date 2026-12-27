@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {setTimeout as wait} from 'node:timers/promises'
 import {dataRoot,engine,read,save} from './state.mjs'
+import {locked} from './sessions.mjs'
 
 // A readable record of the team's work. The chat that started the team shows
 // it as live shell blocks, one per round, which need no model reply.
@@ -13,12 +14,24 @@ export function entries(root,after=0){
   // A line still being written is read on the next pass.
   return text.split('\n').slice(0,-1).flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}}).filter(e=>e.seq>after)
 }
-export function createFeed(root){
-  let all=entries(root),seq=all.at(-1)?.seq||0,last='',test=''
-  if(all.length>2000){
-    all=all.slice(-500)
-    fs.writeFileSync(file(root),all.map(e=>JSON.stringify(e)+'\n').join(''),{mode:0o600})
-  }
+// The last number in use. Only the end of the file is read.
+function latest(root){
+  let fd
+  try{fd=fs.openSync(file(root),'r')}catch{return 0}
+  try{
+    const size=fs.fstatSync(fd).size,part=Buffer.alloc(Math.min(size,16384))
+    fs.readSync(fd,part,0,part.length,size-part.length)
+    for(const l of part.toString().split('\n').reverse())try{const n=JSON.parse(l).seq;if(n)return n}catch{}
+  }finally{fs.closeSync(fd)}
+  return entries(root).at(-1)?.seq||0
+}
+export function createFeed(root,session=1){
+  const alone=fn=>locked(root+'/feed.lock',fn,{name:'The activity log'})
+  let last='',test=''
+  alone(()=>{
+    const all=entries(root)
+    if(all.length>2000)fs.writeFileSync(file(root),all.slice(-500).map(e=>JSON.stringify(e)+'\n').join(''),{mode:0o600})
+  })
   return (who,text,extra={})=>{
     text=short(text,extra.max)
     const key=who+text
@@ -27,19 +40,19 @@ export function createFeed(root){
     if(text.startsWith('Running: ')){if(text===test)return;test=text}
     if(extra.end)test=''
     last=key
-    fs.mkdirSync(root,{recursive:true})
-    fs.appendFileSync(file(root),JSON.stringify({seq:++seq,at:Date.now(),who,text,round:extra.round,item:extra.item,kind:extra.kind,end:extra.end})+'\n',{mode:0o600})
+    alone(()=>fs.appendFileSync(file(root),JSON.stringify({seq:latest(root)+1,at:Date.now(),who,text,round:extra.round,item:extra.item,kind:extra.kind,end:extra.end,session:session>1?session:undefined})+'\n',{mode:0o600}))
   }
 }
 // Internal steps that say nothing new to a person are left out.
 export function fromNote(phase,detail){
-  const quiet=['Discovery','Baseline','Planning','Running','Checking','Paused','Verified','Passed','Covered','Skipped','Blocked','Merged']
+  const quiet=['Discovery','Baseline','Planning','Running','Checking','Paused','Verified','Built','Passed','Covered','Skipped','Blocked','Merged']
   if(phase==='Checking'&&/^Merged result/.test(detail))return ['Tester',detail]
   if(phase==='Checking')return ['Tester','Testing the proposed change']
   if(quiet.includes(phase))return
   if(['Builder','Ux','Architect','Performance'].includes(phase)&&!/^Reading /.test(detail))return [phase,/^Build this/.test(detail)?'Building the item':'Working on a change']
   if(phase==='Designer'&&!/^(Looking|Regenerating|Rechecked)/.test(detail))return ['Designer','Writing a test for: '+detail]
   if(['Regression','Resolving conflict','Finishing','Retrying'].includes(phase))return [{Regression:'Tester',Retrying:'Factory'}[phase]||'Shipper',phase==='Regression'?'Checking '+detail:detail]
+  if(phase==='Waiting')return ['Factory',detail]
   if(phase==='Revising')return ['Builder',detail]
   if(phase==='Waiting for focus')return ['Tester',detail]
   if(phase==='Reproduce')return ['Tester','Running: '+detail]
@@ -80,7 +93,7 @@ export function fromReply(role,x){
 }
 export function outcome(state,pause){
   const next=pause?' Next attempt in '+(pause<60?pause+' s':Math.round(pause/60)+' min')+'.':''
-  const text={Verified:'Built and verified. ',Merged:'Shipped. ',Passed:'No defect found. ',Covered:'Nothing new to fix. ',Skipped:'Skipped. ',Blocked:'Not completed. '}[state.phase]||''
+  const text={Verified:'Built and verified. ',Built:'Built, but not tested. ',Merged:'Shipped. ',Passed:'No defect found. ',Covered:'Nothing new to fix. ',Skipped:'Skipped. ',Blocked:'Not completed. '}[state.phase]||''
   return text+(['Passed','Covered'].includes(state.phase)?'':short(state.detail,320))+next
 }
 
@@ -91,7 +104,7 @@ export function attach(root,session){
   save(root+'/stream.json',{cursor:seen})
 }
 // With the panel open, the chat only gets results.
-const wanted=(list,brief)=>brief?list.filter(e=>e.end||e.who==='Shipper'&&/waits? for your Ship/.test(e.text)):list
+const wanted=(list,brief)=>brief?list.filter(e=>e.end||e.who==='Shipper'&&/waits? for your Ship/.test(e.text)||/needs your answer/.test(e.text)):list
 export function due(root,brief=false){
   const chat=read(root+'/chat.json'),s=read(root+'/stream.json')
   // An unfinished round continues in the next block even while an agent is busy.
@@ -119,10 +132,12 @@ export async function watch(id,out=s=>process.stdout.write(s),{block=40000,alive
       cursor=all.at(-1)?.seq||cursor;keep({open:false});return
     }
     for(const e of entries(root,cursor)){
-      if(!printed&&!round||e.round&&e.round!==round)out('Software Factory · '+project+(e.round?' · round '+e.round:'')+'\n')
-      round=e.round||round||0;cursor=e.seq;who=e.who;since=e.at
-      line(e.at,e.end?'Result':e.kind==='thought'?e.who+' ·':e.who,e.text)
-      if(e.end){round=undefined;keep({open:false});return}
+      // Blocks follow the first session. Lines of the others carry their number.
+      const other=e.session>1,tag=other?e.session+'·':''
+      if(!printed&&!round||!other&&e.round&&e.round!==round)out('Software Factory · '+project+(e.round?' · round '+e.round:'')+'\n')
+      round=!other&&e.round||round||0;cursor=e.seq;who=e.who;since=e.at
+      line(e.at,tag+(e.end?'Result':e.kind==='thought'?e.who+' ·':e.who),e.text)
+      if(e.end&&!other){round=undefined;keep({open:false});return}
     }
     keep({open:true,beat:Date.now(),pid:process.pid})
     const ctl=read(root+'/control.json')

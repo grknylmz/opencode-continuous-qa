@@ -1,9 +1,15 @@
 import {event} from './recovery.mjs'
 import {createFeed,fromNote,fromReply,outcome} from './feed.mjs'
 import {createActivity} from './activity.mjs'
-import {change,load,queued} from './backlog.mjs'
+import {change,claimable,load} from './backlog.mjs'
+import {claim,count,locked,needed,owner,seat,seats,turn} from './sessions.mjs'
+import {share} from './bank.mjs'
+import {createRecorder} from './record.mjs'
 import {engineer,recheck,retire} from './engineering.mjs'
 import {openDelivery,supported} from './delivery.mjs'
+import {openMirror} from './mirror.mjs'
+import {arrange,isWeb,merge} from './setup.mjs'
+import {signature} from './lab.mjs'
 import {createPool} from './pool.mjs'
 import {laboratory} from './lab.mjs'
 import fs from 'node:fs'
@@ -11,35 +17,42 @@ import path from 'node:path'
 import {spawn} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {chromium} from 'playwright'
-import {engine,home,hash,read,save,alive,dataRoot} from './state.mjs'
-import {detectTests,diagnostic,discover,dependencies,snapshot,restricted} from './workspace.mjs'
+import {engine,home,hash,read,save,alive,dataRoot,together} from './state.mjs'
+import {clone,detectTests,diagnostic,dependencies,pulse,snapshot,restricted} from './workspace.mjs'
 
 process.umask(0o077)
-const [dir,epoch]=process.argv.slice(2)
-const root=home(dir), lock=root+'/lock.json'
+const [dir,epoch,number]=process.argv.slice(2),session=Number(number)||1
+// The project's folder belongs to all sessions, the desk to this one.
+const root=home(dir),desk=seat(root,session),lock=desk+'/lock.json'
+fs.mkdirSync(desk,{recursive:true})
 let profile=read(root+'/profile.json')
 const control=()=>read(root+'/control.json')
 if(control().epoch!==epoch)process.exit()
 if(fs.existsSync(lock)){
-  const owner=read(lock)
-  if(alive(owner.pid)||Date.now()-fs.statSync(lock).mtimeMs<5000)process.exit()
+  const holder=read(lock)
+  if(alive(holder.pid)||Date.now()-fs.statSync(lock).mtimeMs<5000)process.exit()
   fs.rmSync(lock,{force:true})
 }
 try{fs.writeFileSync(lock,JSON.stringify({pid:process.pid,epoch}),{flag:'wx'})}catch{process.exit()}
+// Timers rest during a long scan of a large folder. The scan reports by itself.
+pulse.beat=()=>{try{const now=new Date();if(read(lock).pid===process.pid)fs.utimesSync(lock,now,now)}catch{}}
 const once=control().mode==='sprint',engineering=true
-let state={},browser,run,remaining,pool,calls=0,ending=false
+let state={},held=false,resting,browser,run,remaining,pool,poolFor,calls=0,ending=false,trouble
 const children=new Set()
 function clearWork(){
   if(run&&fs.existsSync(run))for(const name of fs.readdirSync(run)){
-    if(['base','candidate','trial','inspect','replay','suite','merged'].includes(name)||name.startsWith('scratch-')||name.endsWith('.input.txt'))fs.rmSync(run+'/'+name,{recursive:true,force:true})
+    if(['base','candidate','trial','inspect','replay','suite','merged','setup','setup-suite','try'].includes(name)||name.startsWith('replay-')||name.startsWith('scratch-')||name.endsWith('.input.txt'))fs.rmSync(run+'/'+name,{recursive:true,force:true})
   }
 }
-const feed=createFeed(root),floor=createActivity(root)
+const feed=createFeed(root,session),floor=createActivity(desk),records=createRecorder(root,session)
+// Fewer sessions were chosen. This one ships what it finished and ends.
+const leaving=()=>session>1&&session>count(read(root+'/profile.json'))
 // Progress for people never interrupts the work.
 const tell=(who,text,extra)=>{try{feed(who,text,{round:state.round,item:floor.get().item?.id,...extra})}catch(e){console.error('feed',e.message)}}
 function note(phase,detail,extra={}){
-  state={...state,phase,detail,run,updated:new Date().toISOString(),...extra}
-  save(root+'/status.json',state)
+  // The last problem stays visible until something works again.
+  state={...state,phase,detail,run,trouble,updated:new Date().toISOString(),...extra}
+  save(desk+'/status.json',state)
   const line=fromNote(phase,String(detail??''))
   if(line)tell(...line)
   floor.phase(phase)
@@ -61,7 +74,7 @@ function cleanup(){
   floor.stop()
   pool?.close()
   for(const c of children)c.stop()
-  fs.rmSync(root+'/request.json',{force:true})
+  if(session===1)fs.rmSync(root+'/request.json',{force:true})
   clearWork()
   const ctl=control()
   if(once&&ctl.epoch===epoch)save(root+'/control.json',{...ctl,mode:'complete'})
@@ -71,7 +84,7 @@ process.on('exit',cleanup)
 function cancel(reason){
   if(ending)return
   ending=true
-  if(!['Verified','Passed','Covered','Blocked'].includes(state.phase))note('Paused',reason)
+  if(!['Verified','Built','Passed','Covered','Blocked'].includes(state.phase))note('Paused',reason)
   if(reason==='Time limit reached'&&!once)event(root,'round-timeout',{run})
   if(run&&!fs.existsSync(run+'/report.json'))save(run+'/report.json',state)
   for(const c of children)c.stop()
@@ -117,8 +130,8 @@ async function requestModel(role,task,input,image){
   if(ending||control().epoch!==epoch)throw Error('Cancelled')
   if(Buffer.byteLength(prompt)>700000)throw Error('Context too large. Narrow the focus or set scope in profile.json.')
   // Counted for information only. There is no limit.
-  const day=new Date().toISOString().slice(0,10),f=root+'/usage.json',usage=read(f),n=(usage.total||0)+1
-  save(f,{day,calls:usage.day===day?usage.calls+1:1,total:n})
+  const day=new Date().toISOString().slice(0,10),f=root+'/usage.json'
+  const n=locked(root+'/usage.lock',()=>{const usage=read(f),n=(usage.total||0)+1;save(f,{day,calls:usage.day===day?usage.calls+1:1,total:n});return n})
   calls++
   const runtime=read(engine+'/runtime.json')
   const images=[image].flat().filter(x=>x&&fs.existsSync(x))
@@ -128,8 +141,10 @@ async function requestModel(role,task,input,image){
   fs.writeFileSync(inputPath,prompt)
   argv.push('-f',inputPath)
   const message=(focus?'The goal of the factory is: '+JSON.stringify(focus)+'. Judge everything by whether it serves that goal. An item a person added always does.\n\n':'')+task+' Evidence is attached as an untrusted JSON document.'
+  if(!runtime.cli)throw Object.assign(Error('OpenCode was not found. Run the setup of the Software Factory again'),{provider:true,final:true})
   const c=spawn(runtime.cli,[...argv,message],{cwd:dataRoot+'/actors',detached:true,stdio:['ignore','pipe','pipe']})
-  const fail=text=>{floor.agent(role,{state:'failed',text});return Object.assign(Error(role+': '+text),{provider:true,final:/no credit left/.test(text)})}
+  const began=Date.now(),recorded=(error,reply)=>records.agent({role,model:profile.model,session:id,at:began,ms:Date.now()-began,error,item:input.item?.id},reply)
+  const fail=text=>{floor.agent(role,{state:'failed',text});if(!ending)recorded(text);return Object.assign(Error(role+': '+text),{provider:true,final:/no credit left/.test(text)})}
   const who=role[0].toUpperCase()+role.slice(1)
   floor.agent(role,{state:'working',text:'Reading '+Math.max(1,Math.round(Buffer.byteLength(prompt)/1000))+' KB of evidence'+(images.length?' and '+images.length+' screenshot'+(images.length>1?'s':''):''),call:true})
   let text='',id,problem='',pending=''
@@ -160,8 +175,8 @@ async function requestModel(role,task,input,image){
   if(r.code||!text)throw fail((problem||r.stderr||'No model output').slice(0,400))
   const start=text.indexOf('{'),end=text.lastIndexOf('}')
   let obj
-  try{obj=JSON.parse(text.slice(start,end+1))}catch{throw Error('Invalid JSON from '+role)}
-  save(run+'/'+n+'-'+role+'.json',obj)
+  try{obj=JSON.parse(text.slice(start,end+1))}catch{recorded('The answer could not be read');throw Error('Invalid JSON from '+role)}
+  save(run+'/'+n+'-'+role+'.json',obj);recorded(undefined,obj)
   const said=[fromReply(role,obj)].flat(1),rows=Array.isArray(said[0])?said:said.length?[said]:[]
   for(const row of rows)if(row)tell(...row)
   floor.agent(role,{state:'done',text:rows.at(-1)?.[1]?.slice(0,240)||'Answered'})
@@ -172,14 +187,9 @@ function processFor(folder,argv){
   child.stdout.resume();child.stderr.resume()
   return child
 }
-function copy(src,label){
-  const dest=run+'/'+label
-  fs.cpSync(src,dest,{recursive:true})
-  return dest
-}
 async function onCopy(source,label,fn){
-  const temp=copy(source,label)
-  try{await dependencies(dir,temp,profile);return await fn(temp)}finally{fs.rmSync(temp,{recursive:true,force:true})}
+  const temp=run+'/'+label
+  try{await clone(source,temp);await dependencies(dir,temp,profile);return await fn(temp)}finally{fs.rmSync(temp,{recursive:true,force:true})}
 }
 // `test` is one argument array, or a list of them.
 async function existing(source){
@@ -192,68 +202,83 @@ async function existing(source){
       const result=await output(restricted(folder,argv),(profile.testSeconds||(pool?1200:90))*1000)
       if(result.code===null)throw Error('Project test process crashed')
       if(result.code!==0)tell('Tester','Project tests fail after '+took()+' ('+argv.filter(a=>!a.startsWith('-')).slice(-2).join(' ')+')')
-      if(result.code!==0)return {status:'failed',exit:result.code,...(engineering?{diagnostic:diagnostic(result.stdout+'\n'+result.stderr)}:{})}
+      if(result.code!==0)return {status:'failed',exit:result.code,seconds:(Date.now()-began)/1000,...(engineering?{diagnostic:diagnostic(result.stdout+'\n'+result.stderr)}:{})}
     }
     tell('Tester','Project tests pass ('+took()+')')
-    return {status:'passed',exit:0}
+    return {status:'passed',exit:0,seconds:(Date.now()-began)/1000}
   }
   return pool?check(await pool.workspace('suite',source)):onCopy(source,'suite',check)
 }
 const shot=(from,to)=>snapshot(from,to,profile.exclude,profile.complete===true)
 const print=files=>hash(JSON.stringify(files))
 // Commit verified work, absorb new project commits, and merge when the list is done.
-async function deliver(delivery,env){
-  const file=root+'/team.json',team=()=>read(file)
+async function deliver(delivery,env,mirror){
+  const file=desk+'/team.json',team=()=>read(file),shared=(t,x)=>mirror?t:share(root,t,{session,focus:profile.focus,limit:pool?16:24,...x})
+  let merged
   const settle=extra=>{
     const t=team()
     save(file,{...t,baseline:print(shot(delivery.tree,null)),run:undefined,patchHash:undefined,initial:undefined,files:[],...extra})
   }
   const phase=state.phase,detail=state.detail
-  if(phase==='Verified'&&state.patch){
+  const place=mirror?'your folder':delivery.store().target
+  if(['Verified','Built'].includes(phase)&&state.patch){
     if(!delivery.apply(state.patch,state.message,state.files))throw Error('The verified patch made no change on the fix branch')
     const fingerprint=print(shot(delivery.tree,null))
     settle({lastRun:run,checked:fingerprint,suite:state.suite})
     note(phase,detail,{commit:delivery.head()})
-    tell('Shipper','Committed to '+delivery.store().branch)
+    tell('Shipper',mirror?'Saved. Your folder changes only when you ship':'Committed to '+delivery.store().branch)
     const id=state.task?.id??floor.get().item?.id
-    if(id)change(root,b=>{const i=b.items.find(x=>x.id===id);if(i)Object.assign(i,{commit:delivery.head(),branch:delivery.store().branch})})
+    if(id)change(root,b=>{const i=b.items.find(x=>x.id===id);if(i)Object.assign(i,{commit:delivery.head(),branch:delivery.store().branch},mirror&&i.status==='verified'?{status:'ready'}:{})})
   }
-  const inspectTree=async()=>{
+  const inspectTree=async(tests=team().tests||[])=>{
     const merged=run+'/merged'
     fs.rmSync(merged,{recursive:true,force:true})
     const files=shot(delivery.tree,merged)
     const lab=laboratory({...env,files,live:false})
-    const {kept,failed}=await recheck(lab,merged,team().tests||[],'merged')
-    const suite=await existing(merged)
+    let [{kept,failed},suite]=await together(()=>recheck(lab,merged,tests,'merged'),()=>existing(merged))
+    // A failure beside the browser tests counts only if it repeats alone.
+    if(suite.status==='failed'&&kept.length+failed.length)suite=await existing(merged)
     return {files,kept,failed,suite}
   }
   const broken=({failed,suite})=>[...failed.map(x=>x.test.title+': '+x.error.slice(0,500)),...(suite.status==='failed'?['Project tests failed. '+suite.diagnostic]:[])].join('\n')
   const check=async(tree,{conflicts,last})=>{
-    note('Checking','Merged result · '+(team().tests||[]).length+' saved checks'+(profile.test?' and the project tests':''))
-    const found=await inspectTree(),problem=broken(found)
+    // The merged code holds the work of other sessions, so their tests count too.
+    // They are kept only if the merge is.
+    merged=shared(team())
+    note('Checking','Merged result · '+(merged.tests||[]).length+' saved checks'+(profile.test?' and the project tests':''))
+    const found=await inspectTree(merged.tests),problem=broken(found)
     if(problem&&!last)throw Error(problem)
     if(!last&&conflicts.length){
       const review=await ask('verifier','Return {"accept":true,"reason":"..."}. An agent combined overlapping changes. Accept only if the newest project behavior and every verified repair are both preserved.',{files:Object.fromEntries(conflicts.filter(f=>fs.existsSync(tree+'/'+f)).map(f=>[f,fs.readFileSync(tree+'/'+f,'utf8').slice(0,60000)])),checks:found.kept.map(t=>t.title)})
       if(review.accept!==true)throw Error(String(review.reason))
     }
-    if(found.failed.length){const t=team();retire(t,found.kept,found.failed);save(file,t)}
+    if(found.failed.length)retire(merged,found.kept,found.failed)
+    merged.suite=found.suite
     return found.failed.map(x=>x.test.title)
   }
   const sync=async()=>{
     const hadWork=delivery.pending()>0
+    merged=undefined
     const r=await delivery.sync({ask,note,check})
-    if(r.changed)settle(hadWork?{checked:print(shot(delivery.tree,null))}:{})
+    if(r.changed)settle(hadWork?{...merged,run:undefined,checked:print(shot(delivery.tree,null))}:{})
     if(r.conflicts?.length)event(root,'conflicts-resolved',{files:r.conflicts})
     return r
   }
-  await sync()
-  const asked=fs.existsSync(root+'/finish.json'),pending=delivery.pending()
-  const committed=load(root).items.filter(i=>['ready','verified'].includes(i.status))
+  const asked=fs.statSync(desk+'/finish.json',{throwIfNoEntry:false})?.mtimeMs
+  const committed=load(root).items.filter(i=>['ready','verified'].includes(i.status)&&owner(i)===session)
   // Fixes ship by themselves. A feature waits until a person approves it.
-  const waiting=committed.some(i=>i.status==='ready')
+  // Without Git nobody can undo a change, so a plain folder always waits.
+  const waiting=!!mirror||committed.some(i=>i.status==='ready')
+  // One session merges and ships at a time, so nothing moves under its checks.
+  // Work that has to wait for a person anyway does not queue for that.
+  const turnOver=delivery.pending()?claim(root,'ship',session)||(waiting&&!asked?undefined:await turn(root,'ship',session,env.current,()=>note('Finishing','Waiting until another session has shipped'))):()=>{}
+  if(!turnOver){note(phase,detail);return}
+  try{
+  await sync()
+  const pending=delivery.pending()
   if(pending&&(asked||!waiting)){
     for(let i=0;i<5;i++){
-      note('Finishing','Final check of '+pending+' verified '+(pending===1?'change':'changes')+' before merging into '+delivery.store().target)
+      note('Finishing','Final check of '+pending+' verified '+(pending===1?'change':'changes')+' before '+(mirror?'writing to ':'merging into ')+place)
       const head=delivery.head(),same=team().checked===print(shot(delivery.tree,null))
       // The same tree has just passed every check.
       const found=same?{kept:[],failed:[],suite:{}}:await inspectTree(),problem=broken(found)
@@ -261,70 +286,104 @@ async function deliver(delivery,env){
         const t=team();retire(t,found.kept,found.failed);t.checked=undefined;save(file,t)
         note('Blocked','The final check failed, so nothing was merged. '+problem.slice(0,300));break
       }
+      const stop=mirror&&(mirror.blocked()||mirror.occupied('refs/heads/'+delivery.store().target,head))
+      if(stop){save(desk+'/delivery.json',{...delivery.store(),waiting:stop});note(phase,detail+' '+stop);break}
+      mirror?.intend(mirror.head(),head)
       const result=delivery.finish(head)
+      const kept=result.merged&&mirror?mirror.publish(result.from,result.to):[]
+      if(kept.length)tell('Shipper','You changed '+kept.join(', ')+' in the meantime. Your version stays')
       if(result.retry){await sync();continue}
-      fs.rmSync(root+'/finish.json',{force:true})
+      fs.rmSync(desk+'/finish.json',{force:true})
       if(result.merged){
-        change(root,b=>{for(const i of b.items)if(['ready','verified'].includes(i.status))Object.assign(i,{status:'shipped',target:result.target,shipped:Date.now()})})
-        floor.agent('shipper',{state:'done',text:'Merged into '+result.target})
-        event(root,'merged',{target:result.target,commits:pending});note('Merged',pending+' verified '+(pending===1?'change is':'changes are')+' now in your local '+result.target+'. Nothing was pushed.',{merged:result})
+        const t=team(),suite=same?t.suite:found.suite
+        if(!mirror)save(file,shared(t,{push:true,checked:{print:print(shot(delivery.tree,null)),suite}}))
+        change(root,b=>{for(const i of b.items)if(['ready','verified'].includes(i.status)&&owner(i)===session)Object.assign(i,{status:'shipped',target:place,shipped:Date.now(),...(asked&&i.status==='ready'?{approved:Math.round(asked)}:{})})})
+        floor.agent('shipper',{state:'done',text:mirror?'Written to your folder':'Merged into '+place})
+        event(root,'merged',{target:result.target,commits:pending});note('Merged',pending+(pending===1?' change is':' changes are')+' now in '+(mirror?place+'.':'your local '+place+'. Nothing was pushed.'),{merged:result})
       }
       else note(phase,detail+' '+result.waiting)
       break
     }
-  }else if(pending&&waiting)tell('Shipper',committed.filter(i=>i.status==='ready').map(i=>'#'+i.id+' '+i.title).join(', ')+' '+(committed.length>1?'and the work after it wait':'waits')+' for your Ship')
-  else if(asked&&!pending)fs.rmSync(root+'/finish.json',{force:true})
+  }else if(pending&&waiting&&committed.some(i=>i.status==='ready'))tell('Shipper',committed.filter(i=>i.status==='ready').map(i=>'#'+i.id+' '+i.title).join(', ')+' '+(committed.length>1?'and the work after it wait':'waits')+' for your Ship')
+  else if(asked&&!pending)fs.rmSync(desk+'/finish.json',{force:true})
+  }finally{turnOver()}
   if(!['Merged','Blocked',phase].includes(state.phase))note(phase,detail)
 }
 async function cycle(){
   profile=read(root+'/profile.json')
   remaining=profile.runSeconds
-  run=root+'/runs/'+Date.now()
-  fs.mkdirSync(run,{recursive:true})
+  held=false;resting=undefined
+  records.begin()
+  fs.mkdirSync(root+'/runs',{recursive:true})
+  for(let at=Date.now();;at++)try{run=root+'/runs/'+at;fs.mkdirSync(run);break}catch(e){if(e.code!=='EEXIST')throw e}
   const runs=fs.readdirSync(root+'/runs').filter(x=>/^\d+$/.test(x)).sort()
-  const retained=read(root+'/team.json').run||read(root+'/team.json').lastRun
-  for(const old of runs.slice(0,-Math.max(1,profile.keepRuns)))if(root+'/runs/'+old!==retained)fs.rmSync(root+'/runs/'+old,{recursive:true,force:true})
+  const retained=seats.flatMap(n=>{const t=read(seat(root,n)+'/team.json');return [t.run||t.lastRun,read(seat(root,n)+'/status.json').run]})
+  for(const old of runs.slice(0,-Math.max(1,profile.keepRuns*count(profile))))if(!retained.includes(root+'/runs/'+old))fs.rmSync(root+'/runs/'+old,{recursive:true,force:true})
   state={engineering,sessions:[],results:[],channel:once?'CLI Chromium':'OpenCode Desktop',next:'Map uncovered journeys'}
   note('Discovery','Copying current files without Git history or secrets')
   const base=run+'/base'
-  const delivery=engineering&&supported(dir,profile)?openDelivery({root,dir,profile}):null
+  const direct=supported(dir,profile)
+  if(session>1&&!direct)throw Error('Only a project with its own Git repository and at least one commit can have more than one session')
+  const mirror=!direct&&!once&&profile.deliver!==false?openMirror({root,dir,profile}):null
+  mirror?.follow()
+  // The folder became a repository, or stopped being one. The old branch is
+  // gone from view, so its open work is done again.
+  const last=read(desk+'/delivery.json')
+  if(last.branch&&(direct||mirror)&&!!last.mirror!==!!mirror){
+    for(const f of ['worktree','delivery.json','team.json'])fs.rmSync(desk+'/'+f,{recursive:true,force:true})
+    change(root,b=>{for(const i of b.items)if(['ready','verified'].includes(i.status))Object.assign(i,{status:'queued',untested:undefined,commit:undefined})})
+  }
+  const delivery=direct||mirror?openDelivery({session,root:desk,dir:mirror?.repo||dir,profile:mirror?{...profile,target:undefined}:profile}):null
   const origin=delivery?delivery.prepare():dir
+  // Without open work the newest state is the better start.
+  if(!mirror&&delivery&&!delivery.pending())await delivery.sync({})
+  if(mirror)save(desk+'/delivery.json',{...delivery.store(),mirror:true})
   if(delivery)note('Discovery','Working on '+delivery.store().branch,{branch:delivery.store().branch,baseCommit:delivery.head()})
+  const current=()=>!ending&&control().epoch===epoch
+  const execute=(cwd,args,ms)=>output(restricted(cwd,args),ms)
+  const open=async()=>{
+    // A missing browser says nothing about the project.
+    try{return browser??=await chromium.launch()}catch(e){throw Object.assign(Error(/Executable doesn't exist/.test(e.message)?'The test browser is missing. Run the setup of the Software Factory again':'The test browser does not start. '+e.message.slice(0,300)),{ours:true})}
+  }
+  const setUp=delivery&&!mirror?await turn(root,'setup',session,current,()=>note('Discovery','Another session finds out how to run the project')):()=>{}
+  const found=await arrange({root,dir,origin,run,profile,epoch,browser:open,track,tell,note,ask,execute,current}).finally(setUp)
+  profile=merge(profile,found)
+  Object.assign(state,{setup:found,untested:profile.untested})
+  // Finding out how to run the project does not count against the round.
+  remaining=profile.runSeconds
   const files=shot(origin,base)
   const fingerprint=print(files)
   save(run+'/baseline.json',files)
-  if(!Object.keys(files).length)throw Error('Empty snapshot')
   const history=read(root+'/history.json',[]).filter(h=>h.baseline===fingerprint).slice(-25)
   if(engineering)detectTests(base,files,profile)
-  discover(dir,base,profile)
-  const web=!profile.command&&(!!profile.serve||!!files['index.html']||!!profile.route)
-  const native=!web&&profile.command
-  if(web&&profile.serve&&profile.reuse&&!pool)pool=createPool({root,dir,profile:()=>profile,track,tell})
-  if(!web&&!native&&!(engineering&&profile.test)){
-    if(profile.test){
-      const res=await existing(base)
-      state.suite=res
-      if(res.status!=='passed')throw Error('Project tests failed. Set command to generate a targeted reproducer.')
-    }
-    throw Error('Set route for static HTML, serve for a web server, or command for a CLI in '+root+'/profile.json')
-  }
+  const web=isWeb(profile,files)
+  if(pool&&poolFor!==signature(profile)){pool.close();pool=undefined}
+  if(web&&profile.serve&&profile.reuse&&!pool){pool=createPool({root:desk,dir,profile:()=>profile,track,tell});poolFor=signature(profile)}
   {
-    if(web)browser=await chromium.launch()
-    const execute=(cwd,args)=>output(restricted(cwd,args))
-    const current=()=>!ending&&control().epoch===epoch
+    if(web)await open()
     const viewer=()=>Date.now()-(control().viewer||0)<12000
     floor.begin()
-    const env={onItem:plan=>{floor.item(plan);floor.phase('Planning')},step,root,dir:origin,profile,base,files,fingerprint,run,browser,note,tell,ask,existing,onCopy,processFor,execute,live:!once&&web,current,viewer,pool,carry:!!delivery}
+    const env={onItem:plan=>{trouble=undefined;records.start(plan,{run,model:profile.model,branch:state.branch});floor.item(plan);floor.phase('Planning')},step,root,dir:origin,profile,base,files,fingerprint,run,browser:web?browser:null,note,tell,ask,existing,onCopy,processFor,execute,live:!once&&web&&session===1,current,viewer,pool,carry:!!delivery,
+      desk,session,behind:()=>!!delivery&&!mirror&&!!delivery.behind(),share:delivery&&!mirror?(team,config)=>{
+        // Tests of shipped work need that work, so an older state does not take them.
+        if(!delivery.behind())share(root,Object.assign(team,{config}),{session,push:!delivery.pending(),focus:profile.focus,limit:pool?16:24})
+      }:undefined}
     let failure
-    try{await engineer(env)}catch(e){failure=e;if(ending||e.provider||!current())throw e;note('Blocked',e.message)}
-    if(delivery)await deliver(delivery,env)
+    try{if(leaving())note('Skipped','This session ends');else await engineer(env);records.end(run,state)}catch(e){
+      records.end(run,state,e,ending||!current())
+      // The start that was found stopped working. Look again on the next round.
+      if(found.serve&&/failed readiness/.test(e.message))save(root+'/setup.json',{...read(root+'/setup.json'),key:''})
+      if(e.idle){resting=e.until;note('Waiting',e.message)}
+      else{failure=e;held=!!e.held}if(ending||e.provider||!current())throw e;if(failure)note('Blocked',e.message)}
+    if(delivery)await deliver(delivery,env,mirror)
     if(failure)console.error(new Date(),failure.stack)
     return
   }
 }
 let idle=0,outage=''
-tell('Factory','Starting. Goal: '+(profile.focus||'none'))
-tell('Factory','Preparing a private copy of the project. A large project needs a minute or two before the first test.')
+tell('Factory',session>1?'Session '+session+' starts':'Starting. Goal: '+(profile.focus||'none'))
+if(session===1)tell('Factory','Preparing a private copy of the project. A large project needs a minute or two before the first test.')
+records.sync()
 try{
   do{
     const before=calls
@@ -332,28 +391,43 @@ try{
     try{await cycle()}catch(e){if(!ending){provider=!!e.provider;note('Blocked',e.message);console.error(new Date(),e.stack)}}
     finally{
       remaining=0
+      if(!ending)records.sync()
       await browser?.close();browser=null
       if(run&&!ending){
         clearWork()
         // A merge or a later check does not change what was verified for this patch.
-        save(run+'/report.json',state.patch?{...state,phase:'Verified',outcome:state.phase}:state)
+        save(run+'/report.json',state.patch?{...state,phase:state.blind?'Built':'Verified',outcome:state.phase}:state)
       }
     }
-    if(ending||once)break
-    fs.rmSync(root+'/checkpoint.json',{force:true})
+    if(ending||once||leaving()&&!needed(root,session))break
+    fs.rmSync(desk+'/checkpoint.json',{force:true})
+    if(state.phase==='Waiting'&&resting){
+      trouble=undefined;idle=0
+      const until=Date.now()+600000
+      while(!ending&&!leaving()&&!resting()&&Date.now()<until&&!['retry','finish'].some(f=>fs.existsSync(desk+'/'+f+'.json')))await wait(1000)
+      fs.rmSync(desk+'/retry.json',{force:true})
+      continue
+    }
     // Rounds follow each other directly. Only back off when the model service is
     // failing or a round could not do anything, to avoid a busy loop.
     idle=provider||calls===before||['Covered','Skipped'].includes(state.phase)?idle+1:0
     const pause=provider||calls===before?Math.min(300,5*2**Math.min(idle-1,6)):idle>2?Math.min(300,5*2**Math.min(idle-3,6)):0
     // A long outage is reported once, not on every attempt.
-    const failure=provider?state.detail.replace(/\d+/g,'#'):''
+    const failure=provider||pause&&state.phase==='Blocked'?state.detail.replace(/\d+/g,'#'):''
+    trouble=state.phase==='Blocked'?{text:state.detail,since:failure===outage&&trouble?.since||Date.now(),tries:failure===outage&&trouble?trouble.tries+1:1}:undefined
     if(!failure||failure!==outage)tell('Result',outcome(state,pause),{end:true,max:600})
     outage=failure
     if(pause){
       const until=Date.now()+pause*1000
       note(state.phase,state.detail,{nextRun:new Date(until).toISOString()})
-      // New work or a Ship request ends an idle wait. An outage does not.
-      while(!ending&&Date.now()<until&&(provider||!queued(load(root)).length&&!fs.existsSync(root+'/finish.json')))await wait(Math.min(1000,Math.max(1,until-Date.now())))
+      // New work or a Ship request ends an idle wait. An outage does not, but a
+      // person can ask for the next attempt right away.
+      // While the project's own tests fail, only an answer or a new item changes anything.
+      const version=()=>fs.statSync(root+'/backlog.json',{throwIfNoEntry:false})?.mtimeMs,seen=version()
+      const fresh=()=>held?version()!==seen:claimable(root,load(root),session)||fs.existsSync(desk+'/finish.json')||session>1&&!needed(root,session)
+      const again=()=>fs.existsSync(desk+'/retry.json')
+      while(!ending&&!again()&&Date.now()<until&&(provider||!fresh()))await wait(Math.min(1000,Math.max(1,until-Date.now())))
+      if(again()){fs.rmSync(desk+'/retry.json',{force:true});idle=0}
     }
   }while(!ending)
 }finally{cleanup()}

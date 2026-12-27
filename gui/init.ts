@@ -5,9 +5,10 @@ export default plugin.defineWindow(ctx => {
   const sessions = ctx.GetService("Sessions"), server = ctx.GetService("Server"), layout = ctx.GetService("Layout")
   const composer = ctx.GetService("Composer"), images = ctx.GetService("Images"), tabs = ctx.GetService("Tabs")
   const system = ctx.GetService("System"), browser = ctx.GetService("Browser")
-  const owner = system.RandomId(), changed = ctx.CreateSignal(), input = ctx.CreateEditor("")
+  const owner = system.RandomId(), changed = ctx.CreateSignal(), input = ctx.CreateEditor(""), reply = ctx.CreateEditor(""), search = ctx.CreateEditor("")
   const pictures: Record<string, ImageId | null> = {}
-  let state: any = { tab: "backlog", agent: null, item: null, issue: "" }, data: any = null, dir = "", skew = 0, busy = false, opened = 0
+  const fresh = () => ({ page: "floor", tab: "backlog", agent: null, seat: 1, item: null, issue: "" })
+  let state: any = fresh(), data: any = null, dir = "", skew = 0, busy = false, opened = 0
   let request = "", tab: BrowserTab | null = null
   async function send(directory: string, action: string, extra: any = {}) {
     const res = await server.RpcAsync("software-factory", "control", { data: JSON.stringify({ action, owner, ...extra }) }, { directory, server: "local", timeout: 10 })
@@ -23,12 +24,12 @@ export default plugin.defineWindow(ctx => {
     if (!at || busy) return
     busy = true
     try {
-      if (dir !== at.directory) { dir = at.directory; data = null; state = { tab: "backlog", agent: null, item: null, issue: "" } }
-      const next = await send(at.directory, "floor", { item: state.item || undefined })
+      if (dir !== at.directory) { dir = at.directory; data = null; state = fresh(); search.SetText("") }
+      const next = await send(at.directory, "floor", { item: state.item || undefined, attempt: state.attempt, full: state.full, seat: state.seat })
       if (where()?.directory !== at.directory) return
       data = next; skew = Date.now() - next.now
       // The command asked for the floor in this chat.
-      if (next.show && next.show.session === at.session && next.show.at !== opened) { opened = next.show.at; layout.OpenPanel("floor") }
+      if (next.show && next.show.session === at.session && next.show.at !== opened) { opened = next.show.at; if (next.show.view) state = { ...state, page: next.show.view, item: null }; layout.OpenPanel("floor") }
       if (state.issue && !state.sticky) state.issue = ""
     } catch (e) { state.issue = String(e).replace(/^Error: /, "").slice(0, 240) }
     finally { busy = false; changed.Fire() }
@@ -36,24 +37,37 @@ export default plugin.defineWindow(ctx => {
   async function act(name: string, x?: any) {
     const at = where()
     if (!at) return
-    if (name === "tab" || name === "agent" || name === "item") { state = { ...state, [name]: x }; changed.Fire(); if (name === "item" && x) void refresh(); return }
+    if (["tab", "agent", "seat", "item", "page", "result", "who", "attempt", "full"].includes(name)) {
+      if (name === "item" && x !== state.item) reply.SetText("")
+      state = { ...state, [name]: x, ...(name === "page" ? { item: null } : name === "seat" ? { agent: null } : {}), ...(name === "item" || name === "page" ? { attempt: undefined, full: undefined, saved: "" } : name === "attempt" ? { full: undefined } : {}) }
+      changed.Fire()
+      if (name === "seat" || state.item && ["item", "attempt", "full"].includes(name)) void refresh()
+      return
+    }
     if (name === "session") { tabs.Open({ server: "local", sessionId: x }); return }
     try {
       if (name === "add") {
         const text = input.Text().trim()
         if (!text) { input.Focus(); return }
         await send(at.directory, "backlog", { op: "add", text }); input.SetText(""); state.tab = "backlog"
-      } else await send(at.directory, name, x || {})
+      } else if (name === "answer") {
+        const text = reply.Text().trim()
+        if (!text) { reply.Focus(); return }
+        await send(at.directory, "backlog", { op: "answer", id: x, text }); reply.SetText("")
+      } else if (name === "export") state.saved = (await send(at.directory, "export", { id: x })).file
+      else await send(at.directory, name, x || {})
       state = { ...state, issue: "", sticky: false }
     } catch (e) { state = { ...state, issue: String(e).replace(/^Error: /, "").slice(0, 240), sticky: true } }
     void refresh()
   }
   input.Submitted.Connect(() => { void act("add") })
-  function picture(id: number, name: string) {
-    const key = dir + id + name + (data?.selected?.finished || "")
+  search.Changed.Connect(() => { state = { ...state, query: search.Text() }; changed.Fire() })
+  reply.Submitted.Connect(() => { if (state.item) void act("answer", state.item) })
+  function picture(id: number, attempt: number, name: string, version: number) {
+    const key = [dir, id, attempt, name, version].join("/")
     if (!(key in pictures)) {
       pictures[key] = null
-      void send(dir, "shot", { id, name }).then(r => { pictures[key] = images.Load("data:image/png;base64," + r.png, { maxSize: 1100 }); changed.Fire() }).catch(() => {})
+      void send(dir, "shot", { id, attempt, name }).then(r => { pictures[key] = images.Load("data:image/png;base64," + r.png, { maxSize: 1100 }); changed.Fire() }).catch(() => {})
     }
     const image = pictures[key]
     return image ? ui.image({ key: name, image, w: "full", radius: 9, fit: "contain", preview: true, aspect: name.endsWith("phone") ? 390 / 844 : 1100 / 760 } as UiImageProps) : ui.box({ key: name, w: "full", h: 90, radius: 9, fill: "surface-3" })
@@ -80,8 +94,10 @@ export default plugin.defineWindow(ctx => {
       if (!data || dir !== props.directory) return ui.col({ pad: 24, gap: 10, w: "full" }, [ui.text(state.issue || "Opening the factory floor", { size: 13, color: "text-weak", wrap: true })])
       const last = Object.keys(data.agents).filter(k => data.agents[k].log.length).sort((a, b) => data.agents[b].log.slice(-1)[0].at - data.agents[a].log.slice(-1)[0].at)[0]
       return view.Memo("floor", changed.Version() + ":" + Math.round(layout.SideWidth()) + ":" + view.dark, () => floor(ui, { ...data, now: Date.now() - skew }, {
-        ...state, last, calm: view.reducedMotion, width: layout.Narrow() ? 420 : layout.SideWidth(), image: picture,
+        ...state, last, sessions: true, calm: view.reducedMotion, width: layout.Narrow() ? 420 : layout.SideWidth(), image: picture,
         field: () => ui.field({ editor: input, w: "full", size: "small", placeholder: "Describe a feature, a bug or something to check", label: "New backlog item" }),
+        search: () => ui.field({ editor: search, w: "full", size: "small", placeholder: "Search what was done", label: "Search what was done" }),
+        reply: () => ui.field({ editor: reply, w: "full", size: "small", placeholder: "Or write your own answer", label: "Your answer" }),
       }, (name, x) => { void act(name, x) }))
     },
   })

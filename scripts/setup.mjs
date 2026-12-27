@@ -41,12 +41,16 @@ function run(){
     check(!stat(plugin)||stat(plugin).isDirectory()&&stat(plugin+'/package.json')&&JSON.parse(read(plugin+'/package.json')).name==='opencode-software-factory','Unrecognized installation at '+plugin)
   }
   mkdir(base)
-  const active=[base,old].some(top=>stat(top+'/projects')&&fs.readdirSync(top+'/projects').some(id=>{
-    const f=top+'/projects/'+id+'/lock.json'
-    if(!stat(f))return false
-    const {pid}=JSON.parse(read(f))
+  const works=folder=>{
+    if(!stat(folder)?.isDirectory()||!stat(folder+'/lock.json'))return false
+    const {pid}=JSON.parse(read(folder+'/lock.json'))
     if(!Number.isInteger(pid)||pid<2)return false
     try{process.kill(pid,0);return true}catch{return false}
+  }
+  // A project can have several sessions, each with its own worker.
+  const active=[base,old].some(top=>stat(top+'/projects')&&fs.readdirSync(top+'/projects').some(id=>{
+    const root=top+'/projects/'+id
+    return works(root)||stat(root+'/sessions')?.isDirectory()&&fs.readdirSync(root+'/sessions').some(n=>works(root+'/sessions/'+n))
   }))
   check(!active,'Stop running Software Factory workers before changing the installation.')
   function register(){
@@ -87,7 +91,7 @@ function run(){
   const stage=fs.mkdtempSync(base+'/install-'), next=stage+'/plugin'
   try{
     mkdir(next)
-    const runtime=['activity','backlog','dashboard','delivery','engineering','factory','feed','floor','lab','metrics','planning','pool','proof','recovery','replay','state','team','web','worker','workspace']
+    const runtime=['activity','backlog','bank','dashboard','delivery','engineering','factory','feed','floor','lab','metrics','mirror','planning','pool','proof','record','recovery','replay','sessions','setup','state','team','untested','web','worker','workspace']
     for(const f of [...runtime.map(f=>f+'.mjs'),'gui','web','README.md','LICENSE','server.ts','package.json','package-lock.json']){
       fs.cpSync(f,next+'/'+f,{recursive:true})
     }

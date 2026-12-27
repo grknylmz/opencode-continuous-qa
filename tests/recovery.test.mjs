@@ -84,7 +84,7 @@ test('a person can add, edit, order, remove and retry items while the factory ru
   act(root,{op:'move',id:3,to:0});assert.deepEqual(order(),['three','one','two'])
   act(root,{op:'add',text:'urgent'});assert.equal(order()[0],'urgent')
   act(root,{op:'edit',id:1,text:'one better'});act(root,{op:'remove',id:2});assert.deepEqual(order(),['urgent','three','one better'])
-  save(root+'/backlog.json',{...load(root),items:load(root).items.map(i=>i.id===3?{...i,status:'active'}:i.id===1?{...i,status:'blocked',reason:'x'}:i)})
+  save(root+'/backlog.json',{...load(root),items:load(root).items.map(i=>i.id===3?{...i,status:'active'}:i.id===1?{...i,status:'aside',reason:'x'}:i)})
   assert.throws(()=>act(root,{op:'remove',id:3}),/in production/);assert.throws(()=>act(root,{op:'add',text:' '}),/Describe/)
   act(root,{op:'retry',id:1});assert.equal(order()[0],'one better')
   assert.throws(()=>act(root,{op:'move',id:99}),/No backlog item/)
@@ -94,11 +94,11 @@ test('work saved by an earlier version moves into the backlog',t=>{
   save(root+'/team.json',{focus:'g',queue:[{journey:'Check A. Then B',files:['a.js'],route:'/x'}],unresolved:[{journey:'Hard one',reason:'why'}]})
   const b=load(root);assert.deepEqual(b.items.map(i=>[i.title,i.status]),[['Check A. Then B','queued'],['Hard one','blocked']]);assert.equal(b.goal,'g')
 })
-test('an item that cannot be built goes to the person, a failing suite is repaired first',async t=>{
+test('an item that cannot be built is set aside with the reason, a failing suite is repaired first',async t=>{
   const root=tmp(t),team={round:1,history:[]},input={focus:'g',sources:{paths:[]}}
   add(root,{detail:'needs a migration'})
-  await assert.rejects(planWork(root,team,input,async()=>({impossible:'It needs a database migration.'})),/#1 needs you/)
-  assert.equal(load(root).items[0].status,'blocked')
+  await planWork(root,team,input,async(role,task,x)=>role==='scout'?{items:[]}:x.allowed?{decision:'aside',reason:'It needs a database migration.'}:{impossible:'It needs a database migration.'})
+  assert.deepEqual([load(root).items[0].status,load(root).items[0].reason],['aside','It needs a database migration.'])
   add(root,{detail:'other',criteria:['x']})
   const plan=await planWork(root,team,{...input,baselineSuite:{status:'failed'}},()=>assert.fail())
   assert.match(plan.title,/Repair the failing project tests/)
@@ -167,7 +167,7 @@ test('measured improvements are separate backlog items and disappear once solved
   evidence.assessment.metrics.duplicateBodies=0
   assert.equal((await planWork(root,team,evidence)).lane,'performance')
 })
-test('a failed item gets one retry at the end of the line, then a person decides',t=>{
+test('a failed item gets one retry at the end of the line, then the planner decides',t=>{
   const root=tmp(t),team={round:1,history:[]}
   add(root,{detail:'x',criteria:['x']});add(root,{detail:'y',criteria:['y']})
   const plan={id:1,title:'x'}

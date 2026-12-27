@@ -7,16 +7,21 @@ import {chromium} from 'playwright'
 import {hash,home,read} from './state.mjs'
 import {host,validate,chromiumRun} from './web.mjs'
 import {createPool} from './pool.mjs'
-import {detectTests,snapshot,restricted,discover,dependencies} from './workspace.mjs'
+import {clone,detectTests,snapshot,restricted,dependencies} from './workspace.mjs'
+import {isWeb,merge} from './setup.mjs'
+import {supported} from './delivery.mjs'
 
 export async function replayPatch(dir,folder){
-  const root=home(dir), p=read(root+'/profile.json')
+  const root=home(dir), own=read(root+'/profile.json')
   const recent=read(root+'/status.json')
   const saved=read(root+'/team.json')
   const fallback=recent.phase!=='Verified'?saved.run||saved.lastRun:null
   if(!folder&&!fallback&&recent.phase!=='Verified')throw Error('No verified change yet. Supply a verified run directory to replay an older patch.')
   const source=path.resolve(folder||fallback||recent.run)
   const tests=read(source+'/test.json'), report=read(source+'/report.json')
+  if(report.phase==='Built')throw Error('This work was not tested, so there is no test to replay. '+report.untested)
+  // The way to run the project that the original round used.
+  const p=merge(own,report.setup)
   const diff=fs.readFileSync(source+'/verified.patch')
   if(report.phase!=='Verified'||report.testHash&&report.testHash!==hash(JSON.stringify(tests))||report.patchHash&&report.patchHash!==hash(diff))throw Error('Missing verification or modified test/patch')
   fs.mkdirSync(root,{recursive:true,mode:0o700})
@@ -40,27 +45,27 @@ export async function replayPatch(dir,folder){
   }
   const suite=async cwd=>{for(const argv of Array.isArray(p.test[0])?p.test:[p.test])if((await run(cwd,argv,(p.testSeconds||(p.reuse?1200:60))*1000)).exit!==0)return false;return true}
   let browser,pool
+  const repo=supported(dir,own)?dir:root+'/mirror'
   try{
     let from=dir
     if(report.baseCommit){
       // Branch work is checked against the commit it was built on.
       if(!/^[0-9a-f]{40,64}$/.test(report.baseCommit))throw Error('Invalid base commit')
       from=work+'/source'
-      execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null','worktree','add','--quiet','--detach',from,report.baseCommit],{cwd:dir,stdio:['ignore','ignore','pipe']})
+      execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null','worktree','add','--quiet','--detach',from,report.baseCommit],{cwd:repo,stdio:['ignore','ignore','pipe']})
     }
     const files=snapshot(from,base,p.exclude,p.complete===true)
     if(JSON.stringify(files)!==JSON.stringify(read(source+'/baseline.json')))throw Error('Stale patch. Project contents have changed.')
     if(report.engineering)detectTests(base,files,p)
-    discover(dir,base,p)
-    const web=!p.command&&(!!p.serve||!!files['index.html']||!!p.route)
+    const web=isWeb(p,files)
     if(web)browser=await chromium.launch()
-    fs.cpSync(base,target,{recursive:true})
+    await clone(base,target)
     if(report.engineering){
       if(!report.patchHash||!report.testHash||!Array.isArray(tests)||(report.suiteOnly?!p.test||web||p.command:tests.length<2)||report.config!==signature(p))throw Error('Missing evidence or changed run profile')
       restore(source,target,report.patchHash)
       const onCopy=async(src,label,fn)=>{
         const cwd=work+'/'+label
-        fs.cpSync(src,cwd,{recursive:true})
+        await clone(src,cwd)
         try{await dependencies(dir,cwd,p);return await fn(cwd)}finally{fs.rmSync(cwd,{recursive:true,force:true})}
       }
       const processFor=(folder,args)=>{const c=child(folder,args);c.stdout.resume();return c}
@@ -75,7 +80,7 @@ export async function replayPatch(dir,folder){
         if(!Array.isArray(proof)||!proof.length||hash(JSON.stringify(proof))!==report.proofHash)throw Error('Missing or changed proof')
         if(report.parentHash){
           parent=work+'/parent'
-          fs.cpSync(base,parent,{recursive:true})
+          await clone(base,parent)
           restore(source,parent,report.parentHash,'parent.patch')
         }
       }
@@ -116,7 +121,7 @@ export async function replayPatch(dir,folder){
     execFileSync('/usr/bin/git',['apply','--',source+'/verified.patch'],{cwd:target,env:{PATH:'/usr/bin:/bin',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}})
     async function check(src,test,label){
       const cwd=work+'/'+label
-      fs.cpSync(src,cwd,{recursive:true})
+      await clone(src,cwd)
       await dependencies(dir,cwd,p)
       if(!web){
         const {out,exit}=await run(cwd,[...p.command,test.input])
@@ -138,6 +143,6 @@ export async function replayPatch(dir,folder){
     console.log('Verified in a fresh copy. Baseline failed, patched case and adjacent case passed.')
   }finally{
     pool?.close();await browser?.close()
-    if(fs.existsSync(work+'/source'))try{execFileSync('/usr/bin/git',['worktree','remove','--force',work+'/source'],{cwd:dir,stdio:'ignore'})}catch{}
+    if(fs.existsSync(work+'/source'))try{execFileSync('/usr/bin/git',['worktree','remove','--force',work+'/source'],{cwd:repo,stdio:'ignore'})}catch{}
     fs.rmSync(work,{recursive:true,force:true})}
 }

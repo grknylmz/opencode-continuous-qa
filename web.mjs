@@ -17,20 +17,23 @@ export function validate(t){
   if(!t||!Array.isArray(t.steps)||t.steps.length>40||!t.steps.some(s=>assertions.includes(s.op))||!t.title)throw Error('Missing assertions or test name')
   if(t.route!==undefined&&!local(t.route))throw Error('Test route must be a local path')
   if(t.viewport!==undefined&&!Object.hasOwn(viewports,t.viewport))throw Error('Use viewport phone or desktop')
-  const places=new Set()
+  const kept=new Map()
   for(const s of t.steps){
     if(!actions.concat(assertions).includes(s.op)||typeof s.selector!=='string'||!s.selector||s.selector.length>240||typeof (s.value??'')!=='string'||s.value?.length>500)throw Error('Invalid test step')
     if(['fill','select','text','value','contains','url','goto','remember'].includes(s.op)&&typeof s.value!=='string')throw Error('Missing expected value')
     if(['contains','url'].includes(s.op)&&!s.value)throw Error('Empty assertion')
-    if(s.op==='remember'){if(!/^[a-z]\w{0,20}$/i.test(s.value)||s.value==='unique')throw Error('Remember an address under a short name');places.add(s.value)}
-    if(s.op==='goto'&&!local(s.value)&&!places.has(place(s.value)))throw Error('Navigate to a local path or a remembered {name} only')
-    if(s.op==='url'&&place(s.value)&&!places.has(place(s.value)))throw Error('No address was remembered as '+s.value)
+    if(s.op==='remember'){if(!/^[a-z]\w{0,20}$/i.test(s.value)||s.value==='unique')throw Error('Remember an address or a text under a short name');kept.set(s.value,s.selector==='html'?'address':'text')}
+    const known=kept.get(place(s.value))
+    if(s.op==='goto'&&!local(s.value)&&known!=='address')throw Error('Navigate to a local path or a remembered {name} only')
+    if(s.op==='url'&&place(s.value)&&known!=='address')throw Error('No address was remembered as '+s.value)
+    if(['fill','text','value','contains'].includes(s.op)&&known==='address')throw Error(s.value+' is an address. To compare a text, remember it with the selector of its element')
   }
   return t
 }
 export const viewports={desktop:{width:1100,height:760},phone:{width:390,height:844}}
-// The name in a value such as {request}, an address the test remembered earlier.
+// The name in a value such as {request}, an address or a text the test remembered earlier.
 const place=v=>/^\{(\w+)\}$/.exec(v)?.[1]
+const recalls=['goto','url','fill','text','value','contains']
 export const local=p=>typeof p==='string'&&/^\/(?![\/\\])/.test(p)&&p.length<=400
 // Each execution gets its own token so tests can create distinct records on a
 // long-lived server. Results are masked so separate executions stay comparable.
@@ -49,7 +52,9 @@ export async function runStep({s,limit}){
   const action=['fill','click','select','check','uncheck','enter'].includes(op)
   const named=/^([\s\S]*?):text\((["'])([\s\S]*)\2\)$/.exec(selector)
   const expires=Date.now()+limit
-  let el,actual='',ok=false
+  // Layout can differ between two places that show the same remembered text.
+  const plain=s.recalled?norm:x=>x
+  let el,actual='',ok=false,kept='',since=0
   do{
     if(op==='url'){
       actual=location.pathname+location.search;ok=actual.includes(value)
@@ -71,7 +76,14 @@ export async function runStep({s,limit}){
     if(op==='hidden'){actual=!visible;ok=actual}
     else if(el){
       if(['text','contains'].includes(op)&&el.matches('input,textarea,select'))return {ok:false,invalid:'Use fill or select for entry and value for assertions on '+selector}
-      if(action){
+      if(op==='remember'){
+        if(el.matches('input[type=password],input[type=file]'))return {ok:false,invalid:'Unsupported control'}
+        const now=visible?String(el.matches('input,textarea,select')?el.value:el.innerText??el.textContent).trim():''
+        // A text that still changes is not the text a person would compare.
+        if(now!==kept){kept=now;since=Date.now()}
+        ok=kept!==''&&Date.now()-since>=400
+        if(!ok)actual=kept?'The text keeps changing':'There is no text to remember'
+      }else if(action){
         // Server-rendered React controls ignore input until hydration attaches props.
         const hydrating=(window.next||window.__next_f)&&!Object.keys(el).some(k=>k.startsWith('__reactProps'))
         if(!visible)actual='The control exists but is not shown, for example only on hover'
@@ -98,8 +110,8 @@ export async function runStep({s,limit}){
           else if(!el.matches('textarea'))el.form?.requestSubmit()
         }
         ok=true;await wait(160)
-      }else if(op==='value'){actual=el.value??el.innerText?.trim();ok=actual===value}
-      else if(op==='text'||op==='contains'){actual=(el.innerText??el.textContent).trim();ok=visible&&(op==='text'?actual===value:actual.includes(value))}
+      }else if(op==='value'){actual=el.value??el.innerText?.trim();ok=plain(actual)===plain(value)}
+      else if(op==='text'||op==='contains'){actual=(el.innerText??el.textContent).trim();ok=visible&&(op==='text'?plain(actual)===plain(value):plain(actual).includes(plain(value)))}
       else {
         const r=el.getBoundingClientRect()
         actual=({visible,checked:el.checked,unchecked:el.checked===false,disabled:el.disabled,enabled:!el.disabled&&visible,fits:visible&&r.left>=0&&r.right<=innerWidth&&el.scrollWidth<=el.clientWidth+1})[op]
@@ -109,8 +121,9 @@ export async function runStep({s,limit}){
     }
     if(!ok)await wait(90)
   }while(!ok&&Date.now()<expires)
+  if(ok&&op==='remember')return {ok,kept}
   if(ok)return {ok,...(!action?{actual:String(actual).slice(0,200)}:{})}
-  return {ok:false,actual:String(actual).slice(0,200),...(!el&&!['hidden','url'].includes(op)||action?{invalid:(actual?actual+': ':'Missing or unavailable ')+selector}:{})}
+  return {ok:false,actual:String(actual).slice(0,200),...(!el&&!['hidden','url'].includes(op)||action||op==='remember'?{invalid:(actual?actual+': ':'Missing or unavailable ')+selector}:{})}
 }
 const limitFor=p=>Math.max(500,(p?.stepSeconds||(p?.serve?10:2.5))*1000)
 // The Desktop copy keeps its position on the host, so a page load continues the test.
@@ -125,15 +138,16 @@ async function stagedReplay({steps,from,checks,status,limit},run,endpoint){
   for(let index=from;index<steps.length;index++){
     let s=steps[index]
     const action=['fill','click','select','check','uncheck','enter','goto','back','reload','remember'].includes(s.op)
-    if(s.op==='remember'){sessionStorage.setItem('factory:'+s.value,location.pathname+location.search);continue}
-    if(['goto','url'].includes(s.op)){const known=/^\{(\w+)\}$/.exec(s.value);if(known)s={...s,value:sessionStorage.getItem('factory:'+known[1])||s.value}}
+    if(s.op==='remember'&&s.selector==='html'){sessionStorage.setItem('factory:'+s.value,location.pathname+location.search);continue}
+    if(['goto','url','fill','text','value','contains'].includes(s.op)){const known=/^\{(\w+)\}$/.exec(s.value),value=known&&sessionStorage.getItem('factory:'+known[1]);if(value)s={...s,value,recalled:true}}
     if(action)await post('/step',{from:index+1,checks})
     if(s.op==='goto'){location.assign(s.value);await halt()}
     if(s.op==='reload'){location.reload();await halt()}
     if(s.op==='back'){history.back();await new Promise(r=>setTimeout(r,900));if(leaving)await halt();continue}
     const r=await run({s,limit})
     if(leaving)await halt()
-    if(!action)checks.push({index,op:s.op,selector:s.selector,ok:r.ok,actual:r.actual??''})
+    if(s.op==='remember'&&r.ok)sessionStorage.setItem('factory:'+s.value,r.kept)
+    if(!action)checks.push({index,op:s.op,selector:s.selector,ok:r.ok,actual:r.actual??'',...(s.recalled&&!r.ok?{remembered:s.value.slice(0,200)}:{})})
     if(!r.ok)return finish({ok:false,at:index,...(r.invalid?{invalid:r.invalid}:{})})
   }
   await finish({ok:true})
@@ -268,7 +282,7 @@ export async function host(folder,profile,stage,runProcess,running){
 // What a person can see and operate, for agents that write selectors.
 export function describe(){
   const seen=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'}
-  return {url:location.pathname+location.search,title:document.title,body:document.body.innerText.slice(0,5000),regions:[...document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[role=alert],[role=status],h1,h2,h3,main,nav')].filter(seen).slice(0,40).map(x=>x.outerHTML.slice(0,x.outerHTML.indexOf('>')+1).replace(/ (class|style)="[^"]*"/g,'').slice(0,160)+(/^H\d$/.test(x.tagName)||x.getAttribute('role')==='alert'?x.innerText.slice(0,120):'')),controls:[...document.querySelectorAll('input,button,textarea,select,a[href],[role=button],[role=tab],[role=menuitem],[contenteditable=true]')].filter(seen).slice(0,110).map(x=>{
+  return {url:location.pathname+location.search,title:document.title,body:document.body.innerText.slice(0,5000),drawn:[...document.querySelectorAll('canvas,svg,img,video')].some(seen),regions:[...document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[role=alert],[role=status],h1,h2,h3,main,nav')].filter(seen).slice(0,40).map(x=>x.outerHTML.slice(0,x.outerHTML.indexOf('>')+1).replace(/ (class|style)="[^"]*"/g,'').slice(0,160)+(/^H\d$/.test(x.tagName)||x.getAttribute('role')==='alert'?x.innerText.slice(0,120):'')),controls:[...document.querySelectorAll('input,button,textarea,select,a[href],[role=button],[role=tab],[role=menuitem],[contenteditable=true]')].filter(seen).slice(0,110).map(x=>{
     const c=x.cloneNode(false);for(const a of [...c.attributes])if(a.name==='class'||a.name==='style'||a.value.length>120)c.removeAttribute(a.name)
     const label=[...(x.labels||[])].map(l=>l.innerText.trim()).join(' '),text=(x.innerText||'').trim().replace(/\s+/g,' ').slice(0,80)
     return c.outerHTML.replace(/<\/\w+>$/,'').slice(0,240)+text+(label?' [label: '+label.slice(0,80)+']':'')+(getComputedStyle(x).opacity==='0'?' [not shown now, for example only on hover. Tests cannot use it]':'')+(x.tagName==='SELECT'?' [options: '+[...x.options].slice(0,12).map(o=>o.value).join(' | ')+']':'')
@@ -285,7 +299,7 @@ async function look(page){
   }
 }
 async function drive(page,h,test){
-  const checks=[],places={}
+  const checks=[],places=Object.create(null)
   await page.waitForTimeout(300)
   for(const [index,step] of test.steps.entries()){
     h.onStep?.(index,step)
@@ -295,8 +309,9 @@ async function drive(page,h,test){
       await page.screenshot({path:shot.path,timeout:15000,animations:'disabled'}).catch(()=>{})
       shot.taken=true;shot.scrollsSideways=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1).catch(()=>undefined)
     }
-    const s=['goto','url'].includes(step.op)&&places[place(step.value)]?{...step,value:places[place(step.value)]}:step
-    if(s.op==='remember'){const u=new URL(page.url());places[s.value]=u.pathname+u.search;continue}
+    const known=recalls.includes(step.op)?places[place(step.value)]:undefined
+    const s=known?{...step,value:known,recalled:true}:step
+    if(s.op==='remember'&&s.selector==='html'){const u=new URL(page.url());places[s.value]=u.pathname+u.search;continue}
     if(['goto','reload'].includes(s.op)){
       const r=s.op==='reload'?await page.reload({timeout:120000}):await page.goto(h.origin+s.value,{timeout:120000})
       // A not-found page can be the expected result. Server errors never are.
@@ -312,10 +327,11 @@ async function drive(page,h,test){
       catch(e){
         if(n>4||!/context was destroyed|navigation|Cannot find context/i.test(e.message))throw e
         await page.waitForLoadState('load',{timeout:60000}).catch(()=>{})
-        if(action)r={ok:true}
+        if(action&&s.op!=='remember')r={ok:true}
       }
     }
-    if(!action)checks.push({index,op:s.op,selector:s.selector,ok:r.ok,actual:r.actual??''})
+    if(s.op==='remember'&&r.ok)places[s.value]=r.kept
+    if(!action)checks.push({index,op:s.op,selector:s.selector,ok:r.ok,actual:r.actual??'',...(s.recalled&&!r.ok?{remembered:s.value.slice(0,200)}:{})})
     if(!r.ok)return {ok:false,at:index,checks,...(r.invalid?{invalid:r.invalid}:{})}
   }
   return {ok:true,checks}

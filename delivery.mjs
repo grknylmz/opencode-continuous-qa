@@ -18,11 +18,11 @@ const line=(cwd,...args)=>git(cwd,args).out.trim()
 export function supported(dir,profile={}){
   if(profile.deliver===false)return false
   const top=spawnSync('/usr/bin/git',['-C',dir,'rev-parse','--show-toplevel','--verify','HEAD'],{encoding:'utf8'})
-  // A folder inside a larger repository keeps the reviewable patch workflow.
+  // Any other folder is served through a private mirror.
   return top.status===0&&fs.realpathSync(top.stdout.split('\n')[0])===fs.realpathSync(dir)
 }
 const slug=s=>(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,40).replace(/-$/,'')||'improvements'
-export function openDelivery({root,dir,profile}){
+export function openDelivery({root,dir,profile,session=1}){
   const file=root+'/delivery.json',tree=root+'/worktree'
   const store=()=>read(file)
   const put=x=>save(file,{...store(),...x})
@@ -38,7 +38,7 @@ export function openDelivery({root,dir,profile}){
   function begin(){
     const to=target()
     let n=1,branch
-    do branch='factory/'+slug(profile.focus)+(n>1?'-'+n:'');while(branchExists(branch)&&n++)
+    do branch='factory/'+slug(profile.focus)+(session>1?'-session-'+session:'')+(n>1?'-'+n:'');while(branchExists(branch)&&n++)
     if(fs.existsSync(tree+'/.git'))git(tree,['switch','--quiet','-c',branch,to])
     else{git(dir,['worktree','prune']);git(dir,['worktree','add','--quiet','-b',branch,tree,to])}
     put({branch,target:to,focus:profile.focus,commits:0,waiting:undefined})

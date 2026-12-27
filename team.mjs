@@ -1,6 +1,6 @@
 import {setTimeout as wait} from 'node:timers/promises'
 import {control,home,inspect} from './state.mjs'
-import {load} from './backlog.mjs'
+import {asking,load,stuck} from './backlog.mjs'
 
 const running=s=>s.mode==='team'||s.live
 // One command starts the team, changes its focus, or resumes a paused run.
@@ -28,16 +28,19 @@ export async function startTeam(dir,{model,focus,owner}){
 export function describeTeam(dir){
   const s=inspect(dir),b=load(home(dir)),by=x=>b.items.filter(i=>i.status===x)
   if(!s.model||s.mode==='off')return 'The factory has not been started in this project. Start it with /factory and a goal.'
-  const d=s.delivery,mode=s.mode==='team'?s.live?'running':'starting or waiting for Desktop':s.mode,list=(x,n=5)=>x.slice(0,n).map(i=>'#'+i.id+' '+i.title).join(' | ')
+  const mode=s.mode==='team'?s.live?'running':'starting or waiting for Desktop':s.mode,list=(x,n=5)=>x.slice(0,n).map(i=>'#'+i.id+' '+i.title).join(' | ')
+  const seats=s.sessions,name=x=>'Session '+x.n+': '+(x.live?(x.phase||'starting')+' · '+String(x.detail||'').slice(0,160):x.refused||'not running')
   return ['Factory: '+mode,'Goal: '+s.focus,'Model: '+s.model,
     by('active').length&&'In production: '+list(by('active')),
-    s.phase&&'Now: '+s.phase+' · '+String(s.detail||'').slice(0,400),
+    ...(seats.open.length>1?seats.open.map(name):[s.phase&&'Now: '+s.phase+' · '+String(s.detail||'').slice(0,400)]),
     s.nextRun&&new Date(s.nextRun)>new Date()&&'Next attempt: '+new Date(s.nextRun).toLocaleTimeString(),
     'Backlog: '+by('queued').length+(by('queued').length?'. Next: '+list(by('queued'),3):''),
     'Shipped: '+by('shipped').length+(by('shipped').length?'. Latest: '+list(by('shipped').sort((x,y)=>y.shipped-x.shipped),3):''),
     by('ready').length&&'Waiting for your Ship: '+list(by('ready')),
-    d?.waiting,
-    by('blocked').length&&'Needs you: '+by('blocked').slice(-5).map(i=>'#'+i.id+' '+i.title+' ('+String(i.reason).slice(0,120)+')').join(' | '),
+    ...new Set(seats.open.map(x=>x.waiting)),
+    ...asking(b).slice(0,5).map(i=>'Needs your answer in the Software Factory panel: #'+i.id+' '+i.title+'. '+i.question.text+' Options: '+i.question.options.map(o=>o+(o===i.question.recommended?' (recommended)':'')).join(' | ')),
+    stuck(b).length&&'The Planner decides how to go on: '+list(stuck(b)),
+    by('aside').length&&'Set aside: '+by('aside').slice(-5).map(i=>'#'+i.id+' '+i.title+' ('+String(i.reason).slice(0,160)+')').join(' | '),
     s.calls+' model calls today'].filter(Boolean).join('\n')
 }
 export const modelRef=m=>m.providerID+'/'+m.id+(m.variant?'#'+m.variant:'')

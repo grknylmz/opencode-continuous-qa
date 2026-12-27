@@ -29,7 +29,7 @@ test('a suspended worker wakes, a dead worker is replaced and Stop prevents resp
   const root=home(app),lock=root+'/lock.json'
   assert.ok(root.startsWith(tmp+'/'))
   save(plugin+'/runtime.json',{node:process.execPath,cli:'/usr/bin/false'})
-  save(root+'/profile.json',{runSeconds:30,keepRuns:4})
+  save(root+'/profile.json',{runSeconds:30,keepRuns:4,serve:['/usr/bin/false']})
   const pulse=()=>control(app,{action:'pulse',owner:'local-test'})
   const until=async fn=>{
     for(let i=0;i<120;i++){

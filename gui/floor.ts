@@ -15,214 +15,307 @@ export const crew: Any = {
   performance: { name: "Performance", job: "Speed", color: "#E3C22B" },
   factory: { name: "Factory", job: "Runs the app and the sandbox", color: "#9AA5B8" },
 }
-const line = [["plan", "PLAN", "planner"], ["test", "TEST FIRST", "designer"], ["build", "BUILD", "builder"], ["inspect", "INSPECT", "tester"], ["approve", "APPROVE", "verifier"], ["ship", "SHIP", "shipper"]]
-const kinds: Any = { feature: ["Feature", "#7C83FF"], bug: ["Bug", "#FF5D5D"], improvement: ["Improvement", "#1FC7B6"], check: ["Check", "#8A94A6"] }
+const line = [["plan", "Plan", "planner", "Planning"], ["test", "Test", "designer", "Writing the test"], ["build", "Build", "builder", "Building"], ["inspect", "Check", "tester", "Checking"], ["approve", "Approve", "verifier", "Reviewing"], ["ship", "Ship", "shipper", "Shipping"]]
+const kinds: Any = { feature: "Feature", bug: "Bug", improvement: "Improvement", check: "Check" }
+const decisions: Any = { retry: "Try it differently", rewrite: "Rewritten", split: "Split into smaller items", aside: "Set aside", ask: "Asked you" }
+const red = "#F0524F", amber = "#F5A524", green = "#2FCB8A"
 const two = (n: number) => String(n).padStart(2, "0")
 export const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 3600 ? two(Math.floor(s / 60)) + ":" + two(s % 60) : Math.floor(s / 3600) + "h " + two(Math.floor(s / 60) % 60) + "m" }
-const time = (at: number) => { const d = new Date(at); return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds()) }
+const time = (at: number) => { const d = new Date(at); return two(d.getHours()) + ":" + two(d.getMinutes()) }
 const ago = (now: number, at: number) => { const m = Math.max(0, Math.round((now - at) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago" }
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const day = (now: number, at: number) => {
+  const d = new Date(at), midnight = new Date(now).setHours(0, 0, 0, 0)
+  return at >= midnight ? "Today" : at >= new Date(midnight - 43200000).setHours(0, 0, 0, 0) ? "Yesterday" : d.getDate() + " " + months[d.getMonth()] + (d.getFullYear() === new Date(now).getFullYear() ? "" : " " + d.getFullYear())
+}
+const when = (now: number, at: number) => (day(now, at) === "Today" ? "" : day(now, at) + ", ") + time(at)
+// How an item ended, and how one attempt at it ended.
+const results: Any = { shipped: ["Shipped", green], ready: ["Waits for you", "#7C83FF"], verified: ["Verified", green], passed: ["No change needed", "#8A94A6"], aside: ["Set aside", red], blocked: ["Planner decides", amber], queued: ["Trying again", amber], active: ["In production", "#FF7A3D"] }
+const resultOf = (i: Any): Any[] => i.question ? ["Needs you", amber] : results[i.status] || [i.status, "#8A94A6"]
+const outcomes: Any = { verified: ["Verified", green], built: ["Built, not tested", amber], passed: ["No change needed", "#8A94A6"], failed: ["Failed", red], rejected: ["Sent back", red], interrupted: ["Interrupted", "#8A94A6"] }
+const measures: Any = { smallTargets: "Small touch targets", overflowPixels: "Overflow on a phone, pixels", unnamedControls: "Controls without a name", duplicateBodies: "Duplicate functions", complexityExcess: "Excess complexity", cyclicModules: "Import cycles", blockingScripts: "Blocking scripts", replacementWrites: "Repeated page updates", scriptBytes: "Script size, bytes" }
+const many = (n: number, one: string, more = one + "s") => n + " " + (n === 1 ? one : more)
+// The same message again, apart from its numbers, stays one line with a count.
+const squash = (log: Any[]) => log.reduce((out: Any[], e) => {
+  const last = out[out.length - 1], same = String(e.text).replace(/\d+/g, "#")
+  if (last && last.same === same) out[out.length - 1] = { ...e, same, times: last.times + 1 }
+  else out.push({ ...e, same, times: 1 })
+  return out
+}, [])
 
 export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => void): Any {
-  const now = d.now || Date.now(), width = s.width || 900, wide = width >= 860, narrow = width < 560, calm = s.calm === true
+  const now = d.now || Date.now(), width = s.width || 900, narrow = width < 560, calm = s.calm === true, pad = narrow ? 18 : 36
   const move = (x: string) => calm ? undefined : x
   const cover = { left: 0, top: 0, right: 0, bottom: 0 }
-  const tint = (color: string, opacity: number, radius = 0) => ui.box({ pin: cover, fill: color, opacity, radius })
-  const small = (t: string, x: Any = {}) => ui.text(t, { size: 11, color: "text-weaker", ...x })
-  const caps = (t: string, x: Any = {}) => ui.text(t, { size: 10, weight: "semibold", tracking: 1.2, color: "text-weaker", noWrap: true, ...x })
+  const say = (t: string, x: Any = {}) => ui.text(t, { size: 14, lineHeight: 21, color: "text-base", wrap: true, ...x })
+  const quiet = (t: string, x: Any = {}) => ui.text(t, { size: 13, color: "text-weak", ...x })
+  const title = (t: string) => ui.text(t, { size: 15, weight: "semibold", color: "text-strong" })
   const press = (label: string, name: string, x: Any = {}) => ui.button({ text: label, size: "small", variant: x.variant || "neutral", disabled: x.disabled, key: "b-" + name + (x.id || ""), onPress: () => act(name, x.data) })
-  const tile = (id: string, size: number, on = true) => ui.box({ w: size, h: size, radius: size * 0.3, clip: size * 0.3, center: true, shrink: false }, [
-    ui.box({ pin: cover, gradient: [crew[id].color, crew[id].color], opacity: on ? 1 : 0.16 }),
-    ui.icon("sf-" + id, { size: Math.round(size * 0.58), color: on ? "#FFFFFF" : crew[id].color }),
-  ])
-  const chip = (kind: string) => ui.box({ radius: 5, clip: 5, px: 6, py: 2, shrink: false }, [tint(kinds[kind]?.[1] || "#8A94A6", 0.16), ui.text(kinds[kind]?.[0] || kind, { size: 10, weight: "semibold", color: kinds[kind]?.[1] || "text-weak", noWrap: true })])
+  const dot = (color: string, live = false) => ui.box({ w: 8, h: 8, radius: 4, fill: color, shrink: false, loop: live ? move("blink:1.8:0.3") : undefined })
+  const tile = (id: string, size: number, on: boolean) => ui.box({ w: size, h: size, radius: size * 0.32, center: true, shrink: false, fill: on ? crew[id].color : "surface-3" }, [ui.icon("sf-" + id, { size: Math.round(size * 0.54), color: on ? "#FFFFFF" : "icon-weak" })])
+  const notice = (key: string, color: string, children: Any[]) => ui.row({ key, gap: 12, align: "center", wrap: narrow, w: "full", radius: 14, clip: 14, px: 16, py: 13 }, [ui.box({ pin: cover, fill: color, opacity: 0.12 }), ...children])
 
-  // Header ------------------------------------------------------------------
-  const on = d.running, paused = d.mode === "paused"
-  const stuck = on && d.phase === "Blocked" && d.nextRun && new Date(d.nextRun).getTime() > now
-  const status = stuck ? ["WAITING", "#F5A524"] : on ? ["RUNNING", "#2FCB8A"] : d.mode === "team" ? ["STARTING", "#F5A524"] : paused ? ["PAUSED", "#F5A524"] : ["STOPPED", "#8A94A6"]
-  const figure = (n: number, label: string, color: string, tab: string) => ui.col({ key: "f-" + tab, gap: 1, px: narrow ? 8 : 14, py: 6, radius: 10, hover: "surface-hover", minW: narrow ? 58 : 74, onPress: () => act("tab", tab) }, [
-    ui.text(String(n), { size: narrow ? 20 : 26, weight: "bold", tabular: true, color: n ? color : "text-weaker", lineHeight: narrow ? 24 : 30 }),
-    caps(label, { size: 9 }),
-  ])
-  const header = ui.row({ gap: 14, align: "center", wrap: true, w: "full" }, [
-    ui.box({ w: 46, h: 46, radius: 14, clip: 14, center: true, shrink: false }, [
-      ui.box({ pin: cover, gradient: ["#FF7A3D", "#F364A2", "#7C83FF"], angle: 135 }),
-      ui.icon("sf-factory", { size: 27, color: "#FFFFFF" }),
-    ]),
-    ui.col({ gap: 3, grow: 1, minW: 210 }, [
-      ui.row({ gap: 10, align: "center" }, [
-        ui.text("SOFTWARE FACTORY", { size: 16, weight: "bold", tracking: 1.6, color: "text-strong", noWrap: true }),
-        ui.row({ gap: 6, align: "center", radius: 20, clip: 20, px: 9, py: 3, shrink: false }, [
-          tint(status[1], 0.16, 20),
-          ui.box({ w: 7, h: 7, radius: 4, fill: status[1], loop: on ? move("blink:1.4:0.25") : undefined }),
-          ui.text(status[0], { size: 10, weight: "bold", tracking: 0.8, color: status[1] }),
-        ]),
-      ]),
-      ui.text(d.project + (d.model ? "  ·  " + String(d.model).split("/").pop() : "") + "  ·  " + (d.calls || 0) + " model calls today", { size: 12, color: "text-weak", truncate: true }),
-    ]),
-    ui.row({ gap: 2, align: "center", shrink: false }, [
-      figure(d.counts.shipped, "SHIPPED", "#4B9CFF", "shipped"),
-      figure(d.counts.backlog, "BACKLOG", "text-strong", "backlog"),
-      figure(d.counts.ready, "TO APPROVE", "#7C83FF", "ready"),
-      figure(d.counts.needs, "NEEDS YOU", "#FF5D5D", "needs"),
-    ]),
-  ])
-  const controls = ui.row({ gap: 6, align: "center", wrap: true, w: "full" }, [
-    d.goal && ui.row({ gap: 7, grow: 1, minW: 180, align: "center" }, [ui.icon("sf-spark", { size: 14, color: "#F5A524" }), ui.text(d.goal, { size: 12, color: "text-base", truncate: true, help: d.goal })]),
-    d.counts.ready > 0 && press("Ship " + d.counts.ready + (d.counts.ready === 1 ? " feature" : " features"), "finish", { variant: "primary", disabled: !on || d.finishing }),
-    d.mode === "team" && press("Pause", "pause"),
+  // What is going on, in one sentence -------------------------------------------
+  const on = d.running, team = d.mode === "team", paused = d.mode === "paused", trouble = team && d.trouble
+  const at = d.item ? line.findIndex((x) => x[0] === d.station) : -1, step = line[at], next = d.nextRun ? new Date(d.nextRun).getTime() - now : 0
+  const lead = s.agent || Object.keys(crew).find((id) => id !== "tester" && d.agents[id]?.state === "working") || (d.agents.tester?.state === "working" ? "tester" : null)
+  const accent = trouble ? amber : !on ? "#8A94A6" : step ? crew[step[2]].color : lead ? crew[lead].color : green
+  const spent = d.since && on ? clock(now - d.since) : ""
+  const [state, headline, below]: Any[] = trouble ? [next > 0 ? "On hold" : "Trying again", "Something is in the way", trouble.text]
+    : !team && !paused ? ["Stopped", "Ready when you are", "Type /factory and what you want to achieve in the chat."]
+    : paused ? ["Paused", d.item ? d.item.title : "Taking a break", ""]
+    : !on ? ["Starting", d.seat > 1 ? "Session " + d.seat + " has not started yet" : "Getting ready", d.seat > 1 ? d.detail || "It starts once the session before it is up." : ""]
+    : d.phase === "Waiting" ? ["Waiting", "Waiting for the other session", d.detail || ""]
+    : d.item ? [step ? step[3] : "Preparing", d.item.title, ""]
+    : d.phase === "Covered" ? ["Watching", "All done for now", "New work starts by itself when the project changes."]
+    : d.agents.scout?.state === "working" ? ["Exploring", "Looking for the next task", ""]
+    : ["Preparing", "Getting the project ready", d.detail || ""]
+  const facts = trouble ? [many(trouble.tries, "attempt") + " since " + time(trouble.since), next > 0 ? "next in " + clock(next) : ""]
+    : d.item ? [kinds[d.item.kind] || "", d.item.attempt > 1 ? (d.item.attempt === 2 ? "second attempt" : "attempt " + d.item.attempt) : "", d.rework > 0 ? "sent back " + (d.rework === 1 ? "once" : d.rework + " times") : ""] : []
+  const top = ui.row({ key: "top", gap: 10, align: "center", w: "full" }, [
+    ui.icon("sf-factory", { size: 20, color: "text-strong", shrink: false }),
+    ui.text(d.project, { size: 14, weight: "semibold", color: "text-strong", truncate: true, help: d.directory }),
+    !narrow && d.model && quiet(String(d.model).split("/").pop()!.split("#")[0], { truncate: true, help: many(d.calls || 0, "model call") + " today" }),
+    ui.spacer({ grow: 1 }),
+    team && press("Pause", "pause", { variant: "ghost" }),
     paused && press("Resume", "resume", { variant: "primary" }),
-    (d.mode === "team" || paused) && press("Stop", "stop", { variant: "ghost" }),
-    !["team", "paused"].includes(d.mode) && small("Start with /factory and a goal", { size: 12 }),
+    (team || paused) && press("Stop", "stop", { variant: "ghost" }),
+  ])
+  const chip = (key: string, label: string, chosen: boolean, press: () => void, count?: Any) => ui.row({ key, gap: 7, align: "center", px: 12, py: 7, radius: 10, fill: chosen ? "surface-3" : undefined, hover: "surface-hover", onPress: press }, [
+    ui.text(label, { size: 14, weight: chosen ? "semibold" : "regular", color: chosen ? "text-strong" : "text-weak", noWrap: true }),
+    count > 0 && quiet(String(count), { tabular: true }),
+  ])
+  const status = s.page === "status"
+  const pages = ui.row({ key: "pages", gap: 4, w: "full" }, [chip("page-floor", "Floor", !status, () => act("page", "floor")), chip("page-status", "Status", status, () => act("page", "status"))])
+  const hero = ui.col({ key: "hero", gap: narrow ? 10 : 12, w: "full", pt: narrow ? 14 : 26, pb: 4 }, [
+    ui.row({ gap: 9, align: "center" }, [dot(accent, on && !trouble), ui.text(state, { size: 14, weight: "semibold", color: "text-strong" }), spent && d.item && !trouble && ui.text(spent, { size: 14, tabular: true, color: "text-weak" })]),
+    ui.box({ w: "full", ...(d.item && !trouble ? { onPress: () => act("item", d.item.id) } : {}) }, [ui.text(headline, { size: narrow ? 25 : 34, lineHeight: narrow ? 31 : 41, weight: "bold", tracking: -0.6, color: "text-strong", wrap: true, maxLines: 3, help: headline })]),
+    below && say(below, { size: 15, lineHeight: 23, maxLines: 5, selectable: true }),
+    facts.filter(Boolean).length > 0 && quiet(facts.filter(Boolean).join("  ·  "), { tabular: true, wrap: true }),
+    d.goal && ui.row({ gap: 8, align: "start", w: "full" }, [quiet("Goal", { weight: "semibold", lineHeight: 20, shrink: false }), quiet(d.goal, { lineHeight: 20, wrap: true, maxLines: 2, grow: 1, help: d.goal })]),
+    trouble && ui.row({ gap: 8, pt: 4 }, [press(next > 0 ? "Try again now" : "Trying again", "retry", { variant: "primary", disabled: !on || next <= 0 })]),
   ])
 
-  // Production line -----------------------------------------------------------
-  const at = d.item ? line.findIndex((x) => x[0] === d.station) : -1
-  const node = ([id, label, who]: string[], i: number) => {
-    const st = d.stations[id] || {}, active = i === at && on, done = d.item && (st.state === "done" || i < at), color = crew[who].color, again = st.state === "again" && i > at
-    const ms = (st.ms || 0) + (active && d.since ? now - d.since : 0)
-    return ui.col({ key: "s-" + id, align: "center", gap: 7, w: narrow ? 48 : 78, shrink: false }, [
-      ui.box({ w: 52, h: 52, center: true }, [
-        active && ui.box({ pin: cover, radius: 26, border: color, borderWidth: 2, loop: move("blink:1.3:0.15"), scale: 1.12 }),
-        ui.box({ w: 42, h: 42, radius: 21, clip: 21, center: true, border: active || done ? color : again ? "#FF5D5D" : "border-base", borderWidth: active ? 2 : 1.5 }, [
-          active ? tint(color, 1) : done ? tint(color, 0.18) : null,
-          ui.icon(done && !active ? "sf-check" : "sf-" + who, { size: 20, color: active ? "#FFFFFF" : done ? color : "icon-weaker" }),
-        ]),
-      ]),
-      ui.col({ align: "center", gap: 1 }, [
-        caps(narrow ? label.split(" ")[0] : label, { size: narrow ? 8 : 10, color: active ? color : done ? "text-base" : "text-weaker" }),
-        ui.text(ms ? clock(ms) : again ? "again" : " ", { size: 10, tabular: true, color: active ? "text-base" : "text-weaker" }),
-      ]),
+  // Six steps. Only the current one has a colour and moves. ----------------------
+  const steps = d.item && !trouble && ui.row({ key: "steps", gap: narrow ? 5 : 8, w: "full", align: "start" }, line.map(([id, label], i) => {
+    const active = i === at, done = i < at
+    return ui.col({ key: "s-" + id, gap: 8, grow: 1, minW: 0 }, [
+      ui.box({ w: "full", h: 4, radius: 2, clip: 2, fill: active ? accent : done ? "icon-weak" : "surface-3" }, [active && on && ui.box({ pin: { left: -40, top: 0, bottom: 0 }, w: 40, h: 4, fill: "#FFFFFF", opacity: 0.6, loop: move("slide:1.8:260:0") })]),
+      ui.text(label, { size: narrow ? 12 : 13, weight: active ? "semibold" : "regular", color: active ? "text-strong" : "text-weak", noWrap: true }),
     ])
-  }
-  const belt = (i: number) => {
-    const passed = d.item && i < at, feeding = d.item && i === at - 1 && on, color = crew[line[i][2]].color, next = crew[line[i + 1][2]].color
-    return ui.box({ key: "l-" + i, grow: 1, h: 4, mt: 24, radius: 2, clip: 2, fill: "surface-3", minW: 6 }, [
-      passed && ui.box({ pin: cover, gradient: [color, next], angle: 90, radius: 2 }),
-      feeding && ui.box({ pin: { left: -40, top: 0, bottom: 0 }, w: 40, h: 4, radius: 2, fill: "#FFFFFF", opacity: 0.75, loop: move("slide:1.6:240:0") }),
-    ])
-  }
-  const track = ui.row({ align: "start", w: "full" }, line.flatMap((x, i) => i < line.length - 1 ? [node(x, i), belt(i)] : [node(x, i)]))
-  const current = d.item ? ui.row({ key: "item", gap: 12, align: "center", w: "full", radius: 12, clip: 12, border: "border-base", px: 14, py: 11, layout: true, hover: "surface-hover", onPress: () => act("item", d.item.id) }, [
-    at >= 0 && tint(crew[line[at][2]].color, 0.07),
-    ui.text("#" + d.item.id, { size: 20, weight: "bold", tabular: true, color: at >= 0 ? crew[line[at][2]].color : "text-strong" }),
-    ui.col({ gap: 3, grow: 1, minW: 0 }, [
-      ui.text(d.item.title, { size: 15, weight: "semibold", color: "text-strong", maxLines: 2, wrap: true }),
-      ui.row({ gap: 8, align: "center" }, [chip(d.item.kind), small([d.item.criteria?.length ? d.item.criteria.length + (d.item.criteria.length === 1 ? " criterion" : " criteria") : "", d.item.attempt > 1 ? "second attempt" : ""].filter(Boolean).join("  ·  ")), d.rework > 0 && ui.text("Sent back " + d.rework + "×", { size: 11, weight: "medium", color: "#FF5D5D" })]),
+  }))
+
+  // Sessions that build at the same time. The chosen one is shown in full. --------
+  const seats: Any = d.seats || { count: 1, most: 1, open: [] }, several = seats.open.length > 1
+  const parallel = (team || paused) && seats.most > 1 && ui.col({ key: "sessions", gap: 6, w: "full", ...(several ? { radius: 18, fill: "surface-1", border: "border-weak", pad: narrow ? 6 : 10 } : {}) }, [
+    ui.row({ gap: 4, align: "center", wrap: true, w: "full", px: several ? (narrow ? 6 : 12) : 0 }, [
+      quiet("Parallel sessions", { noWrap: true, help: "Each session builds an item of its own. More sessions use more memory and more model calls." }),
+      ...Array.from({ length: seats.most }, (_, i) => chip("count-" + (i + 1), String(i + 1), seats.count === i + 1, () => act("sessions", { count: i + 1 }))),
     ]),
-    d.since && on && ui.col({ align: "end", gap: 1, shrink: false }, [ui.text(clock(now - d.since), { size: 18, weight: "semibold", tabular: true, color: "text-strong" }), caps("AT STATION", { size: 8 })]),
-  ]) : ui.row({ key: "item", gap: 10, align: "center", w: "full", radius: 12, border: "border-weak", px: 14, py: 14 }, [
-    ui.icon(stuck ? "sf-alert" : "sf-clock", { size: 18, color: stuck ? "#F5A524" : "icon-weak" }),
-    ui.text(stuck ? d.detail : on ? "Preparing the next item" : d.mode === "team" ? "Starting" : "Nothing in production", { size: 13, color: "text-base", wrap: true, grow: 1, maxLines: 3 }),
-    stuck && small("next try " + time(new Date(d.nextRun).getTime())),
+    ...(several ? seats.open.map((x: Any) => {
+      const w = line.find((l) => l[0] === x.station), color = !x.live ? "icon-weak" : x.trouble ? amber : w ? crew[w[2]].color : green, chosen = x.n === d.seat
+      const about = !x.live ? x.refused || (paused ? "Paused" : "Starts soon") : [x.trouble ? "On hold" : x.item && w ? w[3] : x.phase === "Covered" ? "Watching" : x.phase || "Starting", x.ending ? "ends after this item" : ""].filter(Boolean).join("  ·  ")
+      return ui.row({ key: "seat-" + x.n, gap: 12, align: "center", w: "full", px: 12, py: 10, radius: 12, fill: chosen ? "surface-3" : undefined, hover: "surface-hover", onPress: () => act("seat", x.n) }, [
+        dot(color, x.live && !!x.item && !x.trouble),
+        ui.col({ gap: 2, grow: 1, minW: 0 }, [ui.text(x.item ? x.item.title : "Session " + x.n, { size: 14, weight: "medium", color: "text-strong", truncate: true }), quiet((x.item ? "Session " + x.n + "  ·  " : "") + about, { truncate: true, help: x.refused || x.detail })]),
+        ...x.agents.filter((id: string) => crew[id]).slice(0, 3).map((id: string) => ui.box({ key: "p-" + id, help: crew[id].name, shrink: false }, [tile(id, 24, true)])),
+        x.live && x.item && x.since && quiet(clock(now - x.since), { tabular: true, noWrap: true, shrink: false }),
+      ])
+    }) : []),
   ])
-  const production = ui.col({ gap: 14, w: "full", radius: 16, fill: "surface-1", border: "border-weak", pad: narrow ? 12 : 18 }, [track, current])
 
   // Agents ----------------------------------------------------------------------
-  const row = (e: Any, big: boolean, i: number) => ui.row({ key: e.at + "-" + i, gap: 8, align: "start", w: "full" }, [
-    big && ui.text(time(e.at), { size: 11, mono: true, tabular: true, color: "text-weaker", noWrap: true, lineHeight: 17, shrink: false }),
-    e.kind === "thought" && ui.icon("sf-spark", { size: 12, mt: 2, color: "icon-weaker", shrink: false }),
-    ui.text(e.text, { size: big ? 12 : 11, mono: true, lineHeight: big ? 17 : 15, color: e.kind === "thought" ? "text-weaker" : big ? "text-base" : "text-weak", wrap: true, maxLines: big ? 3 : 2, grow: 1 }),
+  const spoken = (e: Any, i: number, last: boolean) => ui.row({ key: e.at + "-" + i, gap: 12, align: "start", w: "full" }, [
+    quiet(time(e.at), { tabular: true, lineHeight: 21, shrink: false, noWrap: true }),
+    say(e.text + (e.times > 1 ? "  (" + e.times + " times)" : ""), { color: last ? "text-strong" : e.kind === "thought" ? "text-weak" : "text-base", maxLines: s.agent ? 6 : 3, grow: 1 }),
   ])
-  const badge = (a: Any, color: string) => a.state === "working" ? ui.row({ gap: 5, align: "center", shrink: false }, [ui.box({ w: 6, h: 6, radius: 3, fill: color, loop: move("blink:1:0.2") }), ui.text(clock(now - (a.since || now)), { size: 11, weight: "semibold", tabular: true, color })])
-    : a.state === "done" ? ui.row({ gap: 4, align: "center", shrink: false }, [ui.icon("sf-check", { size: 13, color: "#2FCB8A" }), small(a.ms ? clock(a.ms) : "done", { tabular: true })])
-    : a.state === "failed" ? ui.text("failed", { size: 11, weight: "medium", color: "#FF5D5D" }) : small("idle")
-  const steps = (a: Any, color: string) => a.steps ? ui.row({ gap: 3, w: "full", align: "center" }, Array.from({ length: Math.min(24, a.steps) }, (_x, i) => ui.box({ key: "t" + i, grow: 1, h: 5, radius: 2, fill: i < (a.step || 0) ? color : "surface-3" }))) : null
-  const lead = s.agent || Object.keys(crew).find((id) => id !== "tester" && d.agents[id]?.state === "working") || (d.agents.tester?.state === "working" ? "tester" : s.last)
   const stage = (id: string) => {
-    const a = d.agents[id] || {}, c = crew[id], working = a.state === "working", log = (a.log || []).slice(s.agent ? -40 : -8)
-    return ui.col({ key: "stage", w: "full", radius: 16, clip: 16, border: c.color, borderWidth: 1.5, layout: true }, [
-      tint(c.color, 0.06),
-      ui.box({ w: "full", h: 3, gradient: [c.color, "#FFFFFF", c.color], angle: 90, loop: working ? move("blink:2.2:0.45") : undefined }),
-      ui.row({ gap: 14, align: "center", px: 18, pt: 14, pb: 10, w: "full" }, [
-        ui.box({ w: 48, h: 48, center: true }, [working && ui.box({ pin: cover, radius: 15, border: c.color, borderWidth: 2, scale: 1.13, loop: move("blink:1.3:0.15") }), tile(id, 48)]),
-        ui.col({ gap: 2, grow: 1, minW: 0 }, [
-          ui.text(c.name, { size: 18, weight: "bold", color: "text-strong" }),
-          ui.text(working ? a.text || c.job : c.job, { size: 12, color: "text-weak", truncate: true }),
-        ]),
-        ui.col({ align: "end", gap: 3, shrink: false }, [
-          working ? ui.text(clock(now - (a.since || now)), { size: 22, weight: "bold", tabular: true, color: c.color }) : badge(a, c.color),
-          caps(working ? "WORKING" : (a.calls || 0) + " CALLS", { size: 9 }),
-        ]),
-        s.agent && ui.row({ gap: 6, shrink: false }, [a.session && press("Open session", "session", { data: a.session, variant: "outline" }), press("Close", "agent", { data: null, variant: "ghost" })]),
+    const a = d.agents[id] || {}, c = crew[id], working = a.state === "working", log = squash(a.log || []).slice(s.agent ? -40 : -4)
+    return ui.col({ key: "stage", gap: 14, w: "full", radius: 18, fill: "surface-1", border: "border-weak", pad: narrow ? 16 : 20, layout: true }, [
+      ui.row({ gap: 13, align: "center", w: "full" }, [
+        tile(id, 40, working || !!s.agent),
+        ui.col({ gap: 1, grow: 1, minW: 0 }, [ui.text(c.name, { size: 16, weight: "semibold", color: "text-strong" }), quiet(working && a.text || c.job, { truncate: true })]),
+        working ? ui.text(clock(now - (a.since || now)), { size: 16, weight: "medium", tabular: true, color: "text-strong", shrink: false }) : a.calls ? quiet(many(a.calls, "call"), { shrink: false }) : null,
+        s.agent && a.session && press("Open session", "session", { data: a.session, variant: "outline" }),
+        s.agent && ui.iconButton({ key: "close", icon: "sf-x", size: "small", label: "Close", onPress: () => act("agent", null) }),
       ]),
-      a.steps && working ? ui.box({ px: 18, pb: 10, w: "full" }, [steps(a, c.color)]) : null,
-      ui.col({ gap: 5, px: 18, pb: 16, pt: 2, w: "full", minH: 96, maxH: s.agent ? 460 : 260, scrollY: true, stickBottom: true }, [
-        ...(log.length ? log.map((e: Any, i: number) => row(e, true, i)) : [small("No activity yet")]),
-        working && a.live && ui.row({ key: "live", gap: 8, align: "start", w: "full" }, [
-          ui.text(time(now), { size: 11, mono: true, tabular: true, color: c.color, lineHeight: 17, shrink: false }),
-          ui.text(a.live, { size: 12, mono: true, lineHeight: 17, color: "text-strong", wrap: true, maxLines: 5, grow: 1 }),
-          ui.box({ w: 7, h: 14, mt: 2, fill: c.color, loop: move("blink:0.9:0"), shrink: false }),
-        ]),
+      a.steps && working ? ui.row({ gap: 8, align: "center", w: "full" }, [ui.box({ grow: 1, h: 4, radius: 2, clip: 2, fill: "surface-3" }, [ui.box({ w: Math.round(100 * Math.min(1, (a.step || 0) / a.steps)) + "%", h: 4, radius: 2, fill: c.color })]), quiet("Step " + (a.step || 0) + " of " + a.steps, { tabular: true, shrink: false })]) : null,
+      (log.length > 0 || working && a.live || s.agent) && ui.col({ gap: 7, w: "full", maxH: s.agent ? 460 : 260, scrollY: true, stickBottom: true }, [
+        ...(log.length ? log.map((e: Any, i: number) => spoken(e, i, i === log.length - 1 && !(working && a.live))) : s.agent && !a.live ? [quiet("Nothing to show yet.")] : []),
+        working && a.live && ui.row({ key: "live", gap: 12, align: "start", w: "full" }, [quiet(time(now), { tabular: true, lineHeight: 21, shrink: false, noWrap: true }), say(a.live, { color: "text-strong", maxLines: 5, grow: 1 })]),
       ]),
     ])
   }
-  const card = (id: string) => {
-    const a = d.agents[id] || {}, c = crew[id], working = a.state === "working", used = working || a.state === "done" || a.state === "failed", log = (a.log || []).filter((e: Any) => e.kind !== "thought").slice(-3)
-    return ui.col({ key: "a-" + id, gap: 9, w: "full", grow: 1, radius: 13, clip: 13, fill: "surface-1", border: working ? c.color : s.agent === id ? "border-strong" : "border-weak", borderWidth: working ? 1.5 : 1, pad: 12, minH: 138, opacity: used || log.length ? 1 : 0.62, hover: "surface-hover", layout: true, onPress: () => act("agent", s.agent === id ? null : id) }, [
-      working && tint(c.color, 0.08),
-      ui.row({ gap: 9, align: "center", w: "full" }, [
-        tile(id, 28, used),
-        ui.col({ gap: 0, grow: 1, minW: 0 }, [ui.text(c.name, { size: 13, weight: "semibold", color: "text-strong", truncate: true }), small(c.job, { size: 10, truncate: true })]),
-        badge(a, c.color),
-      ]),
-      a.steps && working ? steps(a, c.color) : null,
-      ui.col({ gap: 4, w: "full", grow: 1 }, log.length ? log.map((e: Any, i: number) => row(e, false, i)) : [small("Waiting for work", { mono: true })]),
+  // Everyone else waits as an icon and opens up while working.
+  const member = (id: string) => {
+    const a = d.agents[id] || {}, c = crew[id], working = a.state === "working"
+    return ui.row({ key: "a-" + id, gap: 9, align: "center", radius: 14, py: 5, pl: working ? 5 : 0, pr: working ? 13 : 0, fill: working || s.agent === id ? "surface-2" : undefined, hover: "surface-hover", layout: true, help: c.name + ". " + c.job, onPress: () => act("agent", s.agent === id ? null : id) }, [
+      tile(id, 32, working),
+      working && ui.text(c.name, { size: 13, weight: "medium", color: "text-strong", noWrap: true }),
+      working && quiet(clock(now - (a.since || now)), { tabular: true, noWrap: true }),
     ])
   }
-  const cols = width >= 1080 ? 4 : wide ? 3 : narrow ? 1 : 2, team = Object.keys(crew), rows: Any[] = []
-  for (let i = 0; i < team.length; i += cols) rows.push(ui.row({ key: "r" + i, gap: 10, w: "full", align: "stretch" }, Array.from({ length: cols }, (_x, j) => ui.box({ key: "c" + j, w: (100 / cols).toFixed(2) + "%", shrink: true, minW: 0 }, [team[i + j] ? card(team[i + j]) : null]))))
-  const heading = (t: string, extra?: Any) => ui.row({ gap: 10, align: "center", w: "full" }, [caps(t, { size: 11, color: "text-weak" }), ui.box({ grow: 1, h: 1, fill: "border-weak" }), extra])
+  const people = ui.row({ key: "team", gap: 10, align: "center", wrap: true, w: "full" }, Object.keys(crew).map(member))
 
-  // Backlog ---------------------------------------------------------------------
-  const tabs = [["backlog", "Backlog", d.backlog], ["ready", "To approve", d.ready], ["needs", "Needs you", d.needs], ["shipped", "Shipped", d.shipped], ["passed", "Checked, no change", d.passed]]
-  const tab = tabs.find((x) => x[0] === s.tab) || tabs[0], list: Any[] = tab[2] as Any[]
-  const entry = (i: Any, n: number) => ui.row({ key: "i-" + i.id, gap: 11, align: "center", w: "full", px: 12, py: 9, radius: 10, hover: "surface-hover", hoverGroup: true, onPress: () => act("item", i.id) }, [
-    tab[0] === "backlog" ? ui.text(String(n + 1), { size: 12, weight: "semibold", tabular: true, color: n ? "text-weaker" : "#FF7A3D", w: 18, shrink: false }) : ui.icon(tab[0] === "needs" ? "sf-alert" : tab[0] === "ready" ? "sf-verifier" : "sf-check", { size: 16, color: tab[0] === "needs" ? "#FF5D5D" : tab[0] === "ready" ? "#7C83FF" : tab[0] === "shipped" ? "#4B9CFF" : "icon-weak" }),
-    ui.col({ gap: 2, grow: 1, minW: 0 }, [
-      ui.text(i.title, { size: 13, weight: "medium", color: "text-strong", truncate: true }),
-      tab[0] === "needs" && i.reason ? ui.text(i.reason, { size: 11, color: "text-weak", truncate: true }) : tab[0] === "shipped" ? small("into " + i.target + " · " + ago(now, i.shipped || i.finished) + (i.commit ? " · " + i.commit : "")) : null,
-    ]),
-    i.source === "you" && small("added by you"),
-    chip(i.kind),
-    tab[0] === "backlog" && ui.row({ gap: 2, shrink: false }, [
-      n > 0 && ui.iconButton({ key: "u" + i.id, icon: "sf-up", size: "small", label: "Do next", help: "Do next", onPress: () => act("backlog", { op: "move", id: i.id, to: 0 }) }),
-      ui.iconButton({ key: "x" + i.id, icon: "sf-x", size: "small", label: "Remove", help: "Remove", onPress: () => act("backlog", { op: "remove", id: i.id }) }),
-    ]),
-    tab[0] === "needs" && press("Retry", "backlog", { id: "r" + i.id, data: { op: "retry", id: i.id }, variant: "outline" }),
+  // Work --------------------------------------------------------------------------
+  const ship = (n: number) => press(d.finishing ? "Shipping" : n > 1 ? "Ship all " + n : "Ship", "finish", { variant: "primary", disabled: !on || d.finishing })
+  const waiting = d.ready.filter((i: Any) => i.status === "ready"), blind = waiting.filter((i: Any) => i.untested).length
+  const approve = waiting.length > 0 && notice("approve", "#7C83FF", [
+    ui.col({ gap: 2, grow: 1, minW: 160 }, [title(many(waiting.length, "change") + (waiting.length === 1 ? " waits" : " wait") + " for your approval"), blind > 0 && quiet(blind === waiting.length ? "Not tested, because this project cannot run here." : many(blind, "change") + " could not be tested.", { wrap: true })]),
+    press("Review", waiting.length === 1 ? "item" : "tab", { data: waiting.length === 1 ? waiting[0].id : "ready", variant: "ghost" }), ship(waiting.length),
   ])
-  const empty: Any = { backlog: on ? "The backlog is empty. The Scout looks for work within the goal." : "The backlog is empty.", ready: "Nothing waits for your approval.", needs: "Nothing needs you.", shipped: "Nothing shipped yet.", passed: "No checks finished yet." }
-  const backlog = ui.col({ gap: 10, w: "full", radius: 16, fill: "surface-1", border: "border-weak", pad: 12 }, [
-    ui.row({ gap: 4, wrap: true, w: "full", align: "center" }, tabs.map(([id, label, items]) => ui.row({ key: "tab-" + id, gap: 6, align: "center", px: 11, py: 6, radius: 8, fill: tab[0] === id ? "surface-3" : undefined, hover: "surface-hover", onPress: () => act("tab", id) }, [
-      ui.text(label as string, { size: 12, weight: tab[0] === id ? "semibold" : "regular", color: tab[0] === id ? "text-strong" : "text-weak", noWrap: true }),
-      ui.text(String((items as Any[]).length), { size: 11, tabular: true, color: "text-weaker" }),
-    ]))),
-    tab[0] === "backlog" && s.field ? ui.row({ gap: 8, align: "center", w: "full", px: 4 }, [ui.box({ grow: 1, minW: 0 }, [s.field()]), press("Add item", "add", { variant: "contrast" })]) : null,
-    ui.col({ gap: 0, w: "full", maxH: 420, scrollY: true }, list.length ? list.map(entry) : [ui.box({ px: 12, py: 18 }, [ui.text(empty[tab[0] as string], { size: 12, color: "text-weak" })])]),
+  const asks: Any[] = d.needs
+  const ask = asks.length > 0 && notice("ask", amber, [
+    ui.col({ gap: 2, grow: 1, minW: 160 }, [title(asks.length === 1 ? "One question for you" : asks.length + " questions for you"), quiet(asks[0].question.text, { wrap: true, maxLines: 3, lineHeight: 20 })]),
+    press("Answer", asks.length === 1 ? "item" : "tab", { id: "ask", data: asks.length === 1 ? asks[0].id : "needs", variant: "primary" }),
   ])
+  const tabs: Any[] = [["backlog", "Next up", [...(d.deciding || []), ...d.backlog]], ["ready", "To approve", d.ready], ["needs", "Needs you", asks], ["shipped", "Shipped", d.shipped], ["passed", "No change needed", d.passed], ["aside", "Set aside", d.aside || []]].filter((x: Any) => x[0] === "backlog" || x[2].length)
+  const tab = tabs.find((x) => x[0] === s.tab) || tabs[0], list: Any[] = tab[2]
+  const total: Any = { shipped: d.counts.shipped, passed: d.counts.passed, needs: d.counts.needs, aside: d.counts.aside }
+  const entry = (i: Any, n: number) => {
+    const about = [kinds[i.kind] || i.kind, i.untested ? "not tested" : "", i.source === "you" ? "added by you" : "", tab[0] === "shipped" ? ago(now, i.shipped || i.finished) : ""].filter(Boolean).join("  ·  ")
+    return ui.row({ key: "i-" + i.id, gap: 12, align: "center", w: "full", px: 12, py: 11, radius: 12, hover: "surface-hover", hoverGroup: true, onPress: () => act("item", i.id) }, [
+      ui.col({ gap: 3, grow: 1, minW: 0 }, [
+        ui.text(i.title, { size: 14, weight: "medium", color: "text-strong", ...(narrow ? { wrap: true, maxLines: 2 } : { truncate: true }) }),
+        quiet(i.question ? i.question.text : i.status === "blocked" ? "The Planner decides how to go on" : i.status === "aside" && i.reason ? i.reason : about, { truncate: true }),
+      ]),
+      i.status === "queued" && n > 0 && ui.iconButton({ key: "u" + i.id, icon: "sf-up", size: "small", label: "Do next", help: "Do next", onPress: () => act("backlog", { op: "move", id: i.id, to: 0 }) }),
+      i.status === "queued" && ui.iconButton({ key: "x" + i.id, icon: "sf-x", size: "small", label: "Remove", help: "Remove", onPress: () => act("backlog", { op: "remove", id: i.id }) }),
+      i.question && press("Answer", "item", { id: "q" + i.id, data: i.id, variant: "outline" }),
+      i.status === "aside" && press("Retry", "backlog", { id: "r" + i.id, data: { op: "retry", id: i.id }, variant: "ghost" }),
+    ])
+  }
+  const work = ui.col({ key: "work", gap: 10, w: "full", radius: 18, fill: "surface-1", border: "border-weak", pad: narrow ? 6 : 10 }, [
+    ui.row({ gap: narrow ? 2 : 4, wrap: true, w: "full", align: "center" }, tabs.map(([id, label, items]) => chip("tab-" + id, label, tab[0] === id, () => act("tab", id), total[id] ?? items.length))),
+    tab[0] === "backlog" && s.field ? ui.row({ gap: 8, align: "center", w: "full", px: narrow ? 6 : 12 }, [ui.box({ grow: 1, minW: 0 }, [s.field()]), press("Add", "add")]) : null,
+    list.length ? ui.col({ gap: 0, w: "full", maxH: 460, scrollY: true }, list.map(entry)) : ui.box({ px: 12, py: 8 }, [quiet("Nothing planned." + (on ? " The Scout looks for work that fits the goal." : ""), { wrap: true })]),
+  ])
+
+  // What was done, by whom, for review later --------------------------------------
+  const history: Any[] = d.history?.items || []
+  const groups: Any[] = [["all", "All", () => true], ["shipped", "Shipped", (i: Any) => i.status === "shipped"], ["open", "Open", (i: Any) => !["shipped", "passed", "aside"].includes(i.status)], ["failed", "Had problems", (i: Any) => i.status === "aside" || i.failed], ["passed", "No change needed", (i: Any) => i.status === "passed"]]
+  const review = () => {
+    const group = groups.find((g) => g[0] === s.result) || groups[0], words = String(s.query || "").toLowerCase().split(/\s+/).filter(Boolean)
+    const roles = Object.keys(crew).filter((id) => history.some((i) => i.agents.includes(id)))
+    const who = roles.includes(s.who) ? s.who : null
+    const shown = history.filter((i) => group[2](i) && (!who || i.agents.includes(who)) && words.every((w) => ["#" + i.id, i.title, i.summary, i.reason, i.commit].join(" ").toLowerCase().includes(w)))
+    const card = (i: Any) => {
+      const [label, color] = resultOf(i), told = i.question || (i.status === "aside" || i.status === "blocked" || i.status === "queued" ? i.reason : i.summary)
+      const facts = [kinds[i.kind] || i.kind, i.source === "you" ? "added by you" : "", i.attempts > 1 ? i.attempts + " attempts" : "", i.ms ? clock(i.ms) : "", i.untested ? "not tested" : "", i.commit || ""].filter(Boolean).join("  ·  ")
+      return ui.row({ key: "r-" + i.id, gap: 14, align: "start", w: "full", px: narrow ? 8 : 12, py: 12, radius: 12, hover: "surface-hover", onPress: () => act("item", i.id) }, [
+        ui.col({ gap: 5, grow: 1, minW: 0 }, [
+          ui.row({ gap: 8, align: "center", w: "full" }, [dot(color), ui.text(label, { size: 13, weight: "medium", color: "text-strong", noWrap: true }), quiet(time(i.at), { tabular: true, noWrap: true })]),
+          ui.text(i.title, { size: 15, lineHeight: 21, weight: "semibold", color: "text-strong", wrap: true, maxLines: 2 }),
+          told && say(told, { maxLines: 2 }),
+          quiet(facts, { wrap: true, tabular: true }),
+          i.agents.length > 0 && ui.row({ gap: 5, wrap: true, pt: 3 }, i.agents.filter((id: string) => crew[id]).map((id: string) => ui.box({ key: "w-" + id, help: crew[id].name }, [tile(id, 22, true)]))),
+        ]),
+        i.shot && ui.box({ key: "shot", w: narrow ? 84 : 148, shrink: false }, [s.image(i.id, i.shot.n, i.shot.name, i.at)]),
+      ])
+    }
+    const days: Any[] = []
+    for (const i of shown) { const name = day(now, i.at); if (days[days.length - 1]?.[0] !== name) days.push([name, []]); days[days.length - 1][1].push(i) }
+    return ui.col({ key: "review", gap: 18, w: "full", pt: 6 }, [
+      ui.row({ key: "now", gap: 12, align: "center", w: "full", radius: 14, fill: "surface-1", border: "border-weak", px: 16, py: 13, hover: "surface-hover", onPress: () => act("page", "floor") }, [
+        dot(accent, on && !trouble), ui.col({ gap: 2, grow: 1, minW: 0 }, [ui.text(headline, { size: 14, weight: "semibold", color: "text-strong", truncate: true }), quiet([state, lead && crew[lead].name, spent && d.item ? spent : "", many(d.counts.backlog, "item") + " planned"].filter(Boolean).join("  ·  "), { tabular: true, wrap: true })]),
+      ]),
+      ui.col({ key: "filters", gap: 10, w: "full" }, [
+        s.search && s.search(),
+        ui.row({ gap: narrow ? 2 : 4, wrap: true, w: "full" }, groups.filter((g) => g[0] === "all" || g[0] === group[0] || history.some(g[2])).map((g) => chip("g-" + g[0], g[1], g === group, () => act("result", g[0]), history.filter(g[2]).length))),
+        roles.length > 1 && ui.row({ gap: 6, wrap: true, w: "full", align: "center" }, [quiet("Work by", { noWrap: true }), ...roles.map((id) => ui.row({ key: "by-" + id, gap: 7, align: "center", pad: 3, pr: who === id ? 10 : 3, radius: 11, fill: who === id ? "surface-3" : undefined, hover: "surface-hover", help: crew[id].name, onPress: () => act("who", who === id ? null : id) }, [tile(id, 26, !who || who === id), who === id && ui.text(crew[id].name, { size: 13, weight: "medium", color: "text-strong", noWrap: true })]))]),
+      ]),
+      ...days.map(([name, items]) => ui.col({ key: "day-" + name, gap: 6, w: "full" }, [title(name), ui.col({ gap: 0, w: "full", radius: 18, fill: "surface-1", border: "border-weak", pad: narrow ? 6 : 8 }, items.map(card))])),
+      !shown.length && ui.box({ key: "none", py: 12 }, [say(history.length ? "Nothing matches these filters." : "Nothing has been done yet. Every item the factory works on appears here with its agents, checks and screenshots.")]),
+      history.length > 0 && quiet("The last " + (d.history.limit || 20) + " finished items are kept. Older ones are removed with their screenshots. Commits stay in Git.", { wrap: true, lineHeight: 20 }),
+    ])
+  }
 
   // One item --------------------------------------------------------------------
-  const detail = (i: Any) => ui.col({ key: "detail", gap: 16, w: "full", radius: 16, fill: "surface-1", border: "border-weak", pad: narrow ? 14 : 20 }, [
-    ui.row({ gap: 10, align: "center", w: "full" }, [ui.iconButton({ key: "back", icon: "sf-back", size: "small", label: "Back", onPress: () => act("item", null) }), ui.text("#" + i.id, { size: 16, weight: "bold", color: "text-weak" }), chip(i.kind), ui.spacer({ grow: 1 }), i.status === "blocked" && press("Retry", "backlog", { data: { op: "retry", id: i.id }, variant: "primary" }), i.status === "ready" && press("Ship", "finish", { variant: "primary", disabled: !on || d.finishing })]),
-    ui.text(i.title, { size: 20, weight: "bold", color: "text-strong", wrap: true }),
-    i.reason && ui.row({ gap: 10, align: "start", w: "full", radius: 10, clip: 10, pad: 12 }, [tint("#FF5D5D", 0.1), ui.icon("sf-alert", { size: 16, color: "#FF5D5D" }), ui.text(i.reason, { size: 12, color: "text-base", wrap: true, grow: 1, selectable: true })]),
-    i.criteria?.length ? ui.col({ gap: 7, w: "full" }, [caps("ACCEPTANCE CRITERIA"), ...i.criteria.map((c: string, n: number) => ui.row({ key: "k" + n, gap: 9, align: "start", w: "full" }, [ui.icon(["shipped", "ready", "verified", "passed"].includes(i.status) ? "sf-check" : "sf-clock", { size: 15, mt: 1, color: ["shipped", "ready", "verified", "passed"].includes(i.status) ? "#2FCB8A" : "icon-weaker" }), ui.text(c, { size: 13, color: "text-base", wrap: true, grow: 1, lineHeight: 19 })]))]) : i.detail && ui.text(i.detail, { size: 13, color: "text-base", wrap: true, lineHeight: 19 }),
-    i.shots?.length ? ui.col({ gap: 8, w: "full" }, [caps("SCREENSHOTS"), ui.row({ gap: 10, wrap: true, w: "full", align: "start" }, i.shots.map((n: string) => ui.col({ key: n, gap: 5, w: n.endsWith("phone") ? (narrow ? "48%" : 150) : narrow ? "full" : "48%" }, [s.image(i.id, n), small({ before: "Before", after: "After", "before-phone": "Phone before", "after-phone": "Phone after" }[n] as string)])))]) : null,
-    i.patch ? ui.col({ gap: 8, w: "full" }, [caps("CHANGED CODE"), ui.col({ w: "full", radius: 10, fill: "bg-base", pad: 12, maxH: 360, scrollY: true, scrollX: true }, i.patch.split("\n").slice(0, 260).map((l: string, n: number) => ui.text(l || " ", { key: "p" + n, size: 11, mono: true, lineHeight: 16, noWrap: true, color: l.startsWith("+") && !l.startsWith("+++") ? "#2FCB8A" : l.startsWith("-") && !l.startsWith("---") ? "#FF5D5D" : l.startsWith("@@") ? "#7C83FF" : "text-weak" })))]) : null,
-    i.log?.length ? ui.col({ gap: 6, w: "full" }, [caps("HISTORY"), ...i.log.map((e: Any, n: number) => ui.row({ key: "h" + n, gap: 9, align: "start", w: "full" }, [ui.text(time(e.at), { size: 11, mono: true, color: "text-weaker", shrink: false, lineHeight: 17 }), ui.text(crew[e.who.toLowerCase()]?.name || e.who, { size: 11, weight: "semibold", color: crew[e.who.toLowerCase()]?.color || "text-weak", w: 96, shrink: false, lineHeight: 17 }), ui.text(e.text, { size: 12, color: "text-base", wrap: true, grow: 1, lineHeight: 17 })]))]) : null,
+  const passed = (i: Any) => !i.untested && ["shipped", "ready", "verified", "passed"].includes(i.status)
+  const part = (name: string, children: Any[]) => ui.col({ key: "part-" + name, gap: 10, w: "full" }, [title(name), ...children])
+  // Answers to choose from, the recommended one first, and room for another.
+  const questionOf = (i: Any) => {
+    const q = i.question, options = [q.recommended, ...q.options.filter((o: string) => o !== q.recommended)]
+    return ui.col({ key: "question", gap: 14, w: "full", radius: 18, fill: "surface-1", border: "border-weak", pad: narrow ? 16 : 20 }, [
+      ui.text(q.text, { size: 17, lineHeight: 24, weight: "semibold", color: "text-strong", wrap: true, selectable: true }),
+      q.why && say(q.why, { selectable: true }),
+      ui.col({ gap: 8, w: "full" }, options.map((o: string, n: number) => ui.row({ key: "o" + n, gap: 12, align: "center", w: "full", px: 14, py: 12, radius: 12, fill: "surface-2", border: n ? "border-weak" : "border-strong", hover: "surface-hover", onPress: () => act("backlog", { op: "answer", id: i.id, text: o }) }, [say(o, { color: "text-strong", grow: 1 }), !n && quiet("Recommended", { shrink: false, noWrap: true })]))),
+      s.reply && ui.row({ gap: 8, align: "center", w: "full" }, [ui.box({ grow: 1, minW: 0 }, [s.reply()]), press("Send", "answer", { data: i.id })]),
+      quiet(i.suite ? "Nothing else can be verified until your tests pass." : "The factory works on other items until you answer.", { wrap: true }),
+    ])
+  }
+  // One attempt, with everything each agent did in it.
+  const attempt = (i: Any, a: Any): Any[] => {
+    const [label, color] = outcomes[a.outcome] || (on ? ["In production", "#FF7A3D"] : outcomes.interrupted), b = a.metrics?.before || {}, c = a.metrics?.after || {}
+    const mark = (ok: Any) => ui.icon(ok === false ? "sf-x" : ok ? "sf-check" : "sf-clock", { size: 17, mt: 2, color: ok === false ? red : ok ? green : "icon-weak" })
+    const row = (key: string, ok: Any, text: string) => ui.row({ key, gap: 10, align: "start", w: "full" }, [mark(ok), say(text, { grow: 1 })])
+    const checks = [...(a.checks || []).map((x: Any, n: number) => row("c" + n, x.ok, x.label)), a.suite && ["passed", "failed"].includes(a.suite.status) && row("suite", a.suite.status === "passed", "Project tests " + a.suite.status)].filter(Boolean)
+    const measured = Object.keys(measures).filter((k) => typeof b[k] === "number" && typeof c[k] === "number" && b[k] !== c[k])
+    const agent = (x: Any, n: number) => {
+      const c = crew[x.role] || crew.factory, facts = [x.model && String(x.model).split("/").pop(), x.at && when(now, x.at), x.ms !== undefined && clock(x.ms)].filter(Boolean).join("  ·  ")
+      return ui.row({ key: "g" + n, gap: 12, align: "start", w: "full" }, [
+        tile(crew[x.role] ? x.role : "factory", 30, true),
+        ui.col({ gap: 4, grow: 1, minW: 0 }, [
+          ui.row({ gap: 8, align: "center", wrap: true, w: "full" }, [ui.text(c.name, { size: 14, weight: "semibold", color: "text-strong", noWrap: true }), quiet(facts, { tabular: true, wrap: true })]),
+          x.text ? say(x.text, { selectable: true, ...(x.ok === false ? { color: red } : {}) }) : quiet("Details not recorded"),
+          x.reason && say(x.reason, { selectable: true, color: "text-weak" }),
+          x.rejected && say("Not accepted. " + x.rejected, { selectable: true, color: red }),
+          ...(x.missing || []).map((m: string, k: number) => say("Missing: " + m, { key: "m" + k, selectable: true })),
+        ]),
+        s.sessions && x.session && press("Open session", "session", { id: n, data: x.session, variant: "ghost" }),
+      ])
+    }
+    return [
+      ui.col({ key: "attempts", gap: 10, w: "full" }, [
+        i.attempts.length > 1 && ui.row({ gap: 4, wrap: true, w: "full" }, i.attempts.map((x: Any) => chip("n" + x.n, "Attempt " + x.n, x.n === a.n, () => act("attempt", x.n)))),
+        ui.row({ gap: 9, align: "center", wrap: true, w: "full" }, [dot(color), ui.text(label, { size: 14, weight: "semibold", color: "text-strong", noWrap: true }), quiet([a.started && when(now, a.started) + (a.finished ? " to " + time(a.finished) : ""), a.started && a.finished ? clock(a.finished - a.started) : "", a.restarts ? "restarted " + (a.restarts === 1 ? "once" : a.restarts + " times") : "", a.commit ? "commit " + a.commit.slice(0, 8) : "", a.branch].filter(Boolean).join("  ·  "), { tabular: true, wrap: true })]),
+        a.reason && a.reason !== i.reason && say(a.reason, { selectable: true }),
+      ]),
+      a.shots?.length ? part("Screenshots", [ui.row({ gap: 14, wrap: true, w: "full", align: "start" }, a.shots.map((n: string) => ui.col({ key: n, gap: 7, w: n.endsWith("phone") ? (narrow ? "46%" : 150) : narrow ? "full" : "48%" }, [s.image(i.id, a.n, n, a.finished), quiet({ before: "Before", after: "After", "before-phone": "Phone, before", "after-phone": "Phone, after" }[n] as string)])))]) : null,
+      a.summary || a.cause ? part("What changed", [a.summary && say(a.summary, { color: "text-strong", weight: "medium", selectable: true }), a.cause && say(a.cause, { selectable: true }), ...(a.files || []).map((f: string) => ui.text(f, { key: "f-" + f, size: 12, mono: true, color: "text-weak", wrap: true, selectable: true }))]) : null,
+      part("Who did what", a.agents?.length ? [ui.col({ gap: 16, w: "full" }, a.agents.map(agent))] : [quiet(a.partial ? "Agent history not recorded" : "No agent has answered yet")]),
+      checks.length || a.tests?.length ? part("Checks", [...checks, a.tests?.length > 0 && quiet("Browser tests: " + a.tests.map((t: Any) => t.title).join(", "), { wrap: true, lineHeight: 20 })]) : null,
+      a.review ? part("Why the Verifier accepted it", [say(a.review, { selectable: true })]) : null,
+      measured.length ? part("Measurements", measured.map((k) => ui.row({ key: "z-" + k, gap: 12, w: "full" }, [say(measures[k], { grow: 1 }), say(b[k] + " → " + c[k], { tabular: true, noWrap: true, wrap: false, shrink: false, color: c[k] < b[k] ? green : "text-base" })]))) : null,
+      i.patch ? part("Changed code", [
+        ui.col({ key: "code", w: "full", radius: 14, fill: "surface-1", border: "border-weak", pad: 14, maxH: 460, scrollY: true, scrollX: true }, i.patch.split("\n").map((l: string, n: number) => ui.text(l || " ", { key: "p" + n, size: 12, mono: true, lineHeight: 18, noWrap: true, color: l.startsWith("+") && !l.startsWith("+++") ? green : l.startsWith("-") && !l.startsWith("---") ? red : "text-weak" }))),
+        i.more > 0 && (i.full ? quiet(many(i.more, "more line") + ". The saved report has all of them.", { wrap: true }) : ui.row({ gap: 0 }, [press("Show " + many(i.more, "more line"), "full", { data: true, variant: "outline" })])),
+      ]) : null,
+      a.log?.length ? part("Activity", squash(a.log).map((e: Any, n: number) => ui.row({ key: "h" + n, gap: 12, align: "start", w: "full" }, [quiet(time(e.at), { tabular: true, shrink: false, noWrap: true, lineHeight: 21 }), !narrow && ui.text(crew[e.who.toLowerCase()]?.name || e.who, { size: 13, weight: "medium", color: "text-strong", w: 100, shrink: false, lineHeight: 21 }), say(e.text + (e.times > 1 ? "  (" + e.times + " times)" : ""), { grow: 1 })]))) : null,
+    ]
+  }
+  const detail = (i: Any) => ui.col({ key: "detail", gap: 24, w: "full", pt: 10 }, [
+    ui.row({ gap: 8, align: "center", w: "full" }, [ui.iconButton({ key: "back", icon: "sf-back", size: "small", label: "Back", onPress: () => act("item", null) }), quiet([kinds[i.kind] || i.kind, "#" + i.id].join("  ·  ")), ui.spacer({ grow: 1 }), !!i.attempts?.length && press("Save report", "export", { data: i.id, variant: "ghost" }), i.status === "aside" && press("Retry", "backlog", { data: { op: "retry", id: i.id }, variant: "outline" }), i.status === "ready" && ship(waiting.length)]),
+    ui.text(i.title, { size: narrow ? 22 : 28, lineHeight: narrow ? 28 : 35, weight: "bold", tracking: -0.4, color: "text-strong", wrap: true }),
+    ui.row({ key: "facts", gap: 9, align: "center", wrap: true, w: "full" }, [dot(resultOf(i)[1]), ui.text(i.status === "queued" && !i.attempts?.length ? "Planned" : resultOf(i)[0], { size: 14, weight: "semibold", color: "text-strong", noWrap: true }), quiet([i.source === "you" ? "requested by you" : "found by the Scout", i.approved && "approved by you " + when(now, i.approved), i.shipped ? "shipped" + (i.target ? " to " + i.target : "") + " " + when(now, i.shipped) : i.finished && when(now, i.finished)].filter(Boolean).join("  ·  "), { wrap: true, tabular: true })]),
+    i.question && questionOf(i),
+    i.reason && !i.question && notice("reason", i.status === "aside" ? "#8A94A6" : amber, [ui.col({ gap: 2, grow: 1, minW: 0 }, [i.status === "aside" && title("Set aside, not done"), i.status === "blocked" && title("The Planner decides how to go on"), say(i.reason, { selectable: true })])]),
+    i.untested && notice("untested", amber, [ui.col({ gap: 2, grow: 1, minW: 0 }, [title("Not tested"), say(i.untested + (/[.!?]$/.test(i.untested) ? "" : ".") + (i.status === "ready" ? " Please read the change before you ship it." : ""), { selectable: true })])]),
+    i.criteria?.length ? part("What it must do", i.criteria.map((c: string, n: number) => ui.row({ key: "k" + n, gap: 10, align: "start", w: "full" }, [ui.icon(passed(i) ? "sf-check" : "sf-clock", { size: 17, mt: 2, color: passed(i) ? green : "icon-weak" }), say(c, { grow: 1 })]))) : i.detail && say(i.detail),
+    i.unseen ? part("Not covered by a test", [say(i.unseen, { selectable: true })]) : null,
+    i.answers?.length ? part("Your answers", i.answers.map((a: Any, n: number) => ui.col({ key: "w" + n, gap: 2, w: "full" }, [quiet(a.question, { wrap: true, lineHeight: 20 }), say(a.answer, { selectable: true })]))) : null,
+    i.notes?.length ? part("Decisions", i.notes.map((x: Any, n: number) => ui.row({ key: "d" + n, gap: 12, align: "start", w: "full" }, [quiet(time(x.at), { tabular: true, shrink: false, noWrap: true, lineHeight: 21 }), say((decisions[x.decision] || x.decision) + (x.reason ? ". " + x.reason : ""), { grow: 1 })]))) : null,
+    ...(i.attempts?.length ? attempt(i, i.attempts.find((a: Any) => a.n === i.attempt) || i.attempts[i.attempts.length - 1]) : [i.finished && quiet(i.dropped ? "Only the last " + (d.history?.limit || 20) + " finished items keep their agents, checks and screenshots." : "Agent history not recorded", { wrap: true, lineHeight: 20 })]),
   ])
 
-  return ui.col({ w: "full", h: "full", fill: "bg-base", scrollY: true }, [
-    ui.col({ gap: narrow ? 14 : 18, w: "full", pad: narrow ? 14 : 22 }, [
-      header, controls,
-      s.issue && ui.row({ gap: 8, align: "center", w: "full", radius: 10, clip: 10, px: 12, py: 9 }, [tint("#FF5D5D", 0.12), ui.text(s.issue, { size: 12, color: "text-base", wrap: true, grow: 1 })]),
-      d.delivery?.waiting && ui.row({ gap: 8, align: "center", w: "full", radius: 10, clip: 10, px: 12, py: 9 }, [tint("#F5A524", 0.14), ui.text(d.delivery.waiting, { size: 12, color: "text-base", wrap: true, grow: 1 })]),
-      s.item && d.selected ? detail(d.selected) : production,
-      !s.item && lead && stage(lead),
-      heading("THE TEAM", small(team.filter((id) => d.agents[id]?.state === "working").length + " working")),
-      ui.col({ gap: 10, w: "full" }, rows),
-      heading("WORK"),
-      backlog,
+  const cannot = team && !trouble && !waiting.length && d.setup?.untested
+  const floorPage = () => [
+    several && parallel, hero, steps,
+    lead && stage(lead),
+    d.delivery?.waiting && notice("waiting", amber, [say(d.delivery.waiting, { grow: 1 })]),
+    ask,
+    approve,
+    cannot && quiet("This project cannot run here, so changes are reviewed but not tested. " + d.setup.untested, { wrap: true, lineHeight: 20 }),
+    people, work, !several && parallel,
+  ]
+  return ui.col({ w: "full", h: "full", fill: "bg-base", scrollY: true, align: "center" }, [
+    ui.box({ pin: { left: 0, top: 0, right: 0 }, h: 260, gradient: [accent, "bg-base"], angle: 180, opacity: 0.13 }),
+    ui.col({ gap: narrow ? 20 : 26, w: "full", maxW: 920, px: pad, pt: narrow ? 14 : 20, pb: 40, shrink: false }, [
+      top,
+      pages,
+      s.issue && notice("issue", red, [say(s.issue, { grow: 1 })]),
+      s.saved && notice("saved", green, [say("Saved to " + s.saved, { grow: 1, selectable: true })]),
+      ...(s.item && d.selected ? [detail(d.selected)] : status ? [ask, approve, review()] : floorPage()),
     ]),
   ])
 }

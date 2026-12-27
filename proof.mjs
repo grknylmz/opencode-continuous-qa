@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import {execFileSync} from 'node:child_process'
-import {hash,save} from './state.mjs'
+import {hash,save,spread} from './state.mjs'
+import {clone} from './workspace.mjs'
 
 // Diff the verified parent against the proposed step. Split even a single broad
 // replacement into independent changed regions before testing necessity.
@@ -26,27 +27,30 @@ export function regions(parent,trial,edits){
   if(!chunks.length||chunks.length>30)throw Error('Propose a smaller, focused change')
   return chunks
 }
-export async function prove({role,run,parent,trial,edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior,next,gains,trim=false}){
+export async function prove({role,run,parent,trial,edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior,next,gains,trim=false,lanes=[undefined]}){
   const chunks=regions(parent,trial,edits)
-  const proof=[]
-  for(const [i,chunk] of chunks.entries()){
-    const src=chunks.length===1?parent:run+'/scratch-omit'
+  // Only replays can run side by side. Measurements and the project tests share one place.
+  const replays=role==='builder'&&!suiteFailed
+  let spare
+  const proof=await spread(chunks,replays?lanes.length:1,async(chunk,i,lane)=>{
+    if(spare!==undefined)return
+    const src=chunks.length===1?parent:run+'/scratch-omit-'+i
     try{
-      if(src!==parent){fs.cpSync(trial,src,{recursive:true});chunk.restore(src)}
+      if(src!==parent){await clone(trial,src);chunk.restore(src)}
       const record={file:chunk.file,line:chunk.line}
       if(role==='builder'){
         let result
         // Leaving out an import or a helper can stop the whole page. That also
         // shows the region is needed, unless the environment itself failed.
-        try{result=suiteFailed?(src===parent?baselineSuite:await existing(src)):(src===parent?first:await play(src,tests[0],'omit-'+i))}
+        try{result=suiteFailed?(src===parent?baselineSuite:await existing(src)):(src===parent?first:await play(src,tests[0],'omit-'+i,false,lanes[lane]))}
         catch(e){
           if(e.provider||/readiness|Cancelled/.test(e.message))throw e
           result={ok:false,coupled:true,problem:e.message.slice(0,300)}
         }
         const needed=suiteFailed?result.status==='failed'||result.coupled:result.ok===false||result.errors>(first?.errors||0)
         if(!needed&&trim&&src!==parent){
-          chunk.restore(trial)
-          return {removed:record}
+          if(spare===undefined||i<spare)spare=i
+          return record
         }
         if(!needed)
           throw Error('Remove unrelated change at '+chunk.file+':'+chunk.line+'. The reproduced failure does not require it.')
@@ -68,15 +72,19 @@ export async function prove({role,run,parent,trial,edits,first,suiteFailed,basel
         }
         const lost=gains.filter(k=>without[k]>next[k]+(k==='benchmark'?next[k]*.05:0))
         if(!lost.length&&trim&&!record.coupled&&src!==parent){
-          chunk.restore(trial)
-          return {removed:record}
+          if(spare===undefined||i<spare)spare=i
+          return record
         }
         if(!lost.length)throw Error('Remove change at '+chunk.file+':'+chunk.line+' without an independent measured gain.')
         record.gains=lost
         record.without=without
       }
-      proof.push(record)
+      return record
     }finally{if(src!==parent)fs.rmSync(src,{recursive:true,force:true})}
+  })
+  if(spare!==undefined){
+    chunks[spare].restore(trial)
+    return {removed:proof[spare]}
   }
   save(run+'/proof.json',proof)
   return {proof,proofHash:hash(JSON.stringify(proof))}

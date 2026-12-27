@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import {execFileSync} from 'node:child_process'
-import {hash,save} from './state.mjs'
+import {hash,save,spread} from './state.mjs'
 import {host,validate,chromiumRun,desktopRun,viewports} from './web.mjs'
 import {architecture,audit} from './metrics.mjs'
 
@@ -11,10 +11,12 @@ export function restore(source,target,expected,name='verified.patch'){
 }
 export function signature(profile){
   const {command,serve,route,health,test,benchmark,dependencies,env,services,login,reuse,complete}=profile
-  return hash(JSON.stringify({command,serve,route,health,test,benchmark,dependencies,env,services,login,reuse,complete}))
+  return hash(JSON.stringify({command,serve,route,health,test,benchmark,dependencies,env,services,login,reuse,complete,untested:profile.untested!==undefined||undefined}))
 }
 export function validateCase(test,web){
-  if(typeof test?.title!=='string'||!test.title.trim()||test.title.length>240)throw Error('Invalid test title')
+  if(typeof test?.title!=='string'||!test.title.trim())throw Error('Invalid test title')
+  // A long title is no reason to lose a finished test.
+  if(test.title.length>240)test.title=test.title.slice(0,239).trimEnd()+'…'
   if(web){
     validate(test)
     if(!test.steps.some(s=>['text','value','contains','checked','unchecked','enabled','disabled','visible','fits','url'].includes(s.op)))throw Error('Use a positive assertion')
@@ -39,6 +41,9 @@ const volatile=['blockingScripts','replacementWrites','scriptBytes']
 // Addresses and surrounding text can contain record IDs and times on a warm server.
 const outcomes=(r,warm)=>JSON.stringify((r.checks||[]).map(c=>warm&&['url','contains'].includes(c.op)?[c.index,c.ok]:c))
 export function laboratory({run,root,profile,files,browser,onCopy,processFor,execute,note,pool,viewer=()=>true,scope=()=>[],building=()=>false,step=()=>{}}){
+  // How many saved tests run at once. Each has its own browser session.
+  const parallel=Math.min(8,Math.max(1,Number.isInteger(profile.parallel)?profile.parallel:4))
+  let copies=0
   // Before a feature exists, its missing controls are the expected failure.
   const missing=r=>r?.invalid&&building()&&/^(Missing or unavailable|No option)/.test(r.invalid)?{...r,ok:false,missing:r.invalid,invalid:undefined}:r
   async function serve(src,test,fn,slot){
@@ -56,7 +61,7 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
         throw e
       }finally{h.close()}
     }
-    return onCopy(src,'replay',async cwd=>{
+    return onCopy(src,'replay-'+ ++copies,async cwd=>{
       const h=await host(cwd,profile,test,processFor)
       try{return await fn(h)}finally{h.close()}
     })
@@ -83,15 +88,15 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     }
     return out
   }
-  async function play(src,test,label,live=false,route){
+  async function play(src,test,label,live=false,route,slot){
     if(!browser){
-      const r=await onCopy(src,'replay',cwd=>execute(cwd,[...profile.command,test.input]))
+      const r=await onCopy(src,'replay-'+ ++copies,cwd=>execute(cwd,[...profile.command,test.input]))
       if(r.code===null)throw Error('Command crashed')
       return {ok:r.code===test.exit&&r.stdout.trim()===test.expected,exit:r.code,actual:r.stdout.trim().slice(0,500)}
     }
     const image=run+'/'+label+'.png'
     const drive=h=>chromiumRun(browser,{...h,...(route?{url:h.origin+route}:{}),onStep:(i,s)=>step(test,i,s)},test,image)
-    const result=missing(await serve(src,null,drive))
+    const result=missing(await serve(src,null,drive,slot))
     if(result.invalid)throw Object.assign(Error(result.invalid),{page:result.page,step:{index:result.at,...test.steps[result.at]}})
     if(live&&viewer()){
       let other
@@ -115,24 +120,38 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     }
     return result
   }
-  async function verify(src,tests,label,live=false){
-    const checks=[]
-    for(const [i,t] of tests.entries()){
-      validateCase(t,!!browser)
-      const name=i===0?label:label+'-'+i
-      let r
-      // A warm server under load can miss one deadline. A real regression repeats.
-      try{r=await play(src,t,name,live&&i===0)}catch(e){if(!pool||e.provider)throw e}
-      if(pool&&(!r?.ok||r.errors))r={...await play(src,t,name),repeated:true}
+  // `stale` decides whether a failing test says nothing about this version.
+  async function verify(src,tests,label,live=false,stale){
+    for(const t of tests)validateCase(t,!!browser)
+    const attempt=async(i,live)=>{
+      const t=tests[i],r=await play(src,t,i===0?label:label+'-'+i,live)
       if(browser&&/\b(mobile|phone|narrow|small screen|390px)\b/i.test(t.title)){
         const mobile=await serve(src,null,h=>chromiumRun(browser,h,t,run+'/'+label+'-'+i+'-phone.png',{width:390,height:844}))
         if(mobile.invalid||!mobile.ok||mobile.errors)throw Error('Mobile regression in '+t.title)
         r.mobile=true
       }
-      checks.push({title:t.title,...r})
-      if(!r.ok||r.errors)throw Object.assign(Error('Regression in '+t.title+' '+JSON.stringify({...r,page:undefined}).slice(0,700)),{page:r.page,step:t.steps?.[r.at]})
+      if(!r.ok||r.errors)throw Object.assign(Error('Regression in '+t.title+' '+JSON.stringify({...r,page:undefined}).slice(0,700)),{page:r.page,serverErrors:r.serverErrors,step:t.steps?.[r.at]})
+      return r
     }
-    return checks
+    const done=new Map()
+    let open=[...tests.keys()]
+    while(open.length){
+      const failed=[]
+      await spread(open,parallel,async i=>{
+        // One failure is enough to look closer before more tests start.
+        if(failed.length)return
+        try{done.set(i,await attempt(i,live&&i===0))}catch(e){if(e.provider)throw e;failed.push([i,e])}
+      })
+      // A busy server can miss one deadline. A real regression repeats when it runs alone.
+      for(const [i,e] of failed.sort((a,b)=>a[0]-b[0])){
+        let error=e
+        if(pool||browser&&parallel>1&&tests.length>1)try{done.set(i,{...await attempt(i),repeated:true});continue}catch(e){error=e}
+        if(error.provider||!await stale?.(tests[i],i,error))throw error
+        done.set(i,undefined)
+      }
+      open=open.filter(i=>!done.has(i))
+    }
+    return tests.flatMap((t,i)=>done.get(i)?[{title:t.title,...done.get(i)}]:[])
   }
   // Shows a new feature where it is first used, and what it leads to, on both
   // screen sizes. A start page alone says nothing about a feature.
@@ -142,11 +161,14 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     const acts=(s,i)=>i>=at&&!['text','value','visible','hidden','checked','unchecked','enabled','disabled','contains','fits','url','remember'].includes(s.op)
     const use=test.steps.findIndex(acts),next=use<0?-1:test.steps.findIndex((s,i)=>i>use&&acts(s,i))
     const images=[],evidence=[]
-    for(const [screen,viewport] of Object.entries(viewports)){
+    const screens=await spread(Object.entries(viewports),2,async([screen,viewport])=>{
       const end=run+'/feature-'+screen+'-end.png',shots={[at]:{path:run+'/feature-'+screen+'-before-use.png'}}
       if(next>0)shots[next]={path:run+'/feature-'+screen+'-after-use.png'}
       let r
       try{r=await serve(src,null,h=>chromiumRun(browser,{...h,shots},test,end,viewport))}catch(e){r={ok:false,invalid:e.message.slice(0,300)}}
+      return {screen,end,shots,r}
+    })
+    for(const {screen,end,shots,r} of screens){
       const taken=Object.values(shots).filter(s=>s.taken)
       for(const s of taken){images.push(s.path);evidence.push({image:images.length,screen,shows:s===shots[at]?'just before the feature is first used':'right after the feature was used',scrollsSideways:s.scrollsSideways})}
       if(next<0||!r.ok){images.push(end);evidence.push({image:images.length,screen,shows:r.ok?'the end of the test':'where the test stopped'})}
@@ -162,5 +184,5 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
       return {ok:r.ok,at:r.at,problem:r.invalid,page}
     }catch(e){return {ok:false,problem:e.message.slice(0,300)}}
   }
-  return {measure,play,verify,explore,showcase}
+  return {measure,play,verify,explore,showcase,parallel}
 }

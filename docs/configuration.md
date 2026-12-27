@@ -2,7 +2,18 @@
 
 Run `oc-factory status` in your project to find its local data directory. The folder name is derived from the real project path. Stop the worker before editing `profile.json` in that directory. Keep the existing fields when adding settings. A project does not need a checked-in configuration file.
 
-## Select a project type
+## Any folder works
+
+Most projects need no settings. On the first run the factory looks for a way to start the project: common dev servers, static pages and test runners. If none works, an agent reads the scripts and your goal, and proposes a command. An app in a subfolder never replaces a main app that has its own start script. A command is used only after it worked in the sandbox. The result is kept in `setup.json`. Settings in `profile.json` always win.
+
+- **Large projects.** There is no size limit. Copies share disk space with the original on APFS volumes.
+- **Projects that cannot run here.** The work is planned, built and reviewed in the code. It is marked *Not tested*, with the reason, and never merges until you select Ship.
+- **Folders without Git commits, or inside a larger repository.** The factory keeps a private repository in its own data directory. Your folder changes only when you select Ship. A file you changed in the meantime keeps your version.
+- **Empty folders.** The first item creates the project.
+
+Your home folder, `/` and the factory's own data are refused. Dependencies are never installed for you.
+
+## Set the project type yourself
 
 | Local project | What to provide |
 | --- | --- |
@@ -81,9 +92,14 @@ For a library with no generated CLI cases, omit `command`. To measure performanc
 | `runSeconds` | 7200 | Watchdog for a single round. Time waiting for focus is excluded. |
 | `modelSeconds` | 900 | Time limit for one model call. |
 | `requireFocus` | false | Set to true to require a visible dashboard for all team replays. A completed Desktop replay can otherwise be checked in the background. |
-| `keepRuns` | 12 | Recent run directories to retain, plus the active verified team patch. |
+| `parallel` | 4 | How many saved tests run side by side, from 1 to 8. Each has its own browser session. A test that fails in company runs again alone before it counts. Set to 1 if tests of the project disturb each other. |
+| `sessions` | 1 | How many sessions build at the same time, from 1 to 3. Set by `/factory-sessions` and the panel. Needs a Git project with delivery switched on. |
+| `sessionMemoryGB` | 10 or 2 | Free memory a further session needs before it starts. 10 if the development server is reused between rounds, otherwise 2. |
+| `keepRuns` | 12 | Recent run directories to retain for each session, plus the active verified team patch. |
 
 The dashboard counts model calls for information. There is no cap. Rounds run back to back. A new source snapshot keeps the saved tests and tasks when the project uses a branch, and starts a new baseline otherwise. A changed focus replaces the task list. The worker retries transient model failures up to twice, then waits between 5 seconds and 5 minutes. Recovery restarts from saved work and may repeat an unfinished test or spend another model call.
+
+A change first runs against all saved tests and the project tests. Only then does the factory check whether each edit is needed. The finished patch passes everything once more. A saved test that also fails without the change is set aside, does not count against it, and becomes an item to look at next.
 
 ## Read the evidence
 
@@ -92,12 +108,13 @@ The dashboard counts model calls for information. There is no cap. Rounds run ba
 | Result | Meaning |
 | --- | --- |
 | Verified | A new patch passed checks and independent review. |
+| Built | The project cannot run here. The change was reviewed in the code, was not tested, and waits for Ship. |
 | Passed | The scenario passed. No change was accepted in this round. |
 | Shipped | The final check passed and your local branch now contains the work. |
 | Covered | The team found no distinct case or measurable change to pursue this round. |
-| Blocked | Inspect the error. A failing check, missing configuration, model problem or resource limit can block a round. |
+| Blocked | Inspect the error. A failing check, missing configuration, model problem or resource limit can block a round. The panel shows the reason and the next attempt. Select Try again now to skip the wait. |
 
-Local records include `backlog.json` for all items, `evidence/` with the screenshots, test and patch of each finished item, `plan.json` for current work, `team.json` for the regression bank and verified patch, `recoveries.json` for recovery events and `worker.log` for diagnostics. A run folder can include the following files.
+Local records include `setup.json` with the start command that was found, `backlog.json` for all items with their questions, answers and decisions, `attempts/` with the failures and rejected tests of each item, `evidence/<item>/record.json` with the agents, checks and result of every attempt, `evidence/<item>/<attempt>/` with its screenshots and patch, kept for open items and the last 20 finished ones, `plan.json` for current work, `team.json` for the regression bank and verified patch, `recoveries.json` for recovery events and `worker.log` for diagnostics. Sessions 2 and 3 keep their own `team.json`, `worker.log` and worktree under `sessions/<number>/`. `bank.json` holds the saved tests they all share. A run folder can include the following files.
 
 - `test.json` and `baseline-checks.json` record the selected cases and original behavior.
 - `before-desktop.json` and `after-1-desktop.json` record live browser results when the primary test runs in Desktop. Chromium screenshots are saved separately.

@@ -46,34 +46,57 @@ function morph(a,b){
   if(b.stick&&low)a.scrollTop=a.scrollHeight
 }
 const app=document.getElementById('app'),q=new URLSearchParams(location.search)
-let data,state={tab:'backlog',agent:q.get('agent')||null,item:Number(q.get('item'))||null},current,busy
+let data,state={page:q.get('page')||'floor',tab:'backlog',agent:q.get('agent')||null,seat:Number(q.get('session'))||1,item:Number(q.get('item'))||null},current,busy
 const input=document.createElement('input');input.className='f';input.placeholder='Describe a feature, a bug or something to check';input.setAttribute('aria-label','New backlog item');input.onkeydown=e=>{if(e.key==='Enter')act('add')}
-const post=async(action,x={})=>{const r=await fetch('/',{method:'POST',signal:AbortSignal.timeout(15000),headers:{'X-QA':window.KEY},body:JSON.stringify({action,item:state.item||undefined,visible:document.visibilityState==='visible'&&document.hasFocus(),id:current,...x})});if(!r.ok)throw Error('This page has expired. Open it again.');const v=await r.json();if(v.error)throw Error(v.error);return v}
+const reply=document.createElement('input');reply.className='f';reply.placeholder='Or write your own answer';reply.setAttribute('aria-label','Your answer');reply.onkeydown=e=>{if(e.key==='Enter'&&state.item)act('answer',state.item)}
+const search=document.createElement('input');search.className='f';search.type='search';search.placeholder='Search what was done';search.setAttribute('aria-label','Search what was done');search.oninput=()=>{state.query=search.value;draw()}
+const field=name=>{const n=el('div',{key:name},{width:'100%'});n.keep=true;n.dataset[name]='';return n}
+const post=async(action,x={})=>{const r=await fetch('/',{method:'POST',signal:AbortSignal.timeout(15000),headers:{'X-QA':window.KEY},body:JSON.stringify({action,item:state.item||undefined,attempt:state.attempt,full:state.full,seat:state.seat,visible:document.visibilityState==='visible'&&document.hasFocus(),id:current,...x})});if(!r.ok)throw Error('This page has expired. Open it again.');const v=await r.json();if(v.error)throw Error(v.error);return v}
 function draw(){
   if(!data)return
   const last=Object.entries(data.agents).filter(([,a])=>a.log.length).sort((a,b)=>b[1].log.at(-1).at-a[1].log.at(-1).at)[0]?.[0]
-  const tree=floor(ui,{...data,now:Date.now()-data.skew},{...state,last,width:innerWidth,field:()=>{const n=el('div',{key:'field'},{width:'100%'});n.keep=true;n.dataset.field='';return n},image:(id,name)=>{const n=el('img',{key:name},{width:'100%',borderRadius:'9px',border:'1px solid var(--border-weak)',display:'block'});n.src='/shot/'+id+'/'+name+'?k='+window.KEY;return n}},act)
+  const tree=floor(ui,{...data,now:Date.now()-data.skew},{...state,last,width:innerWidth,field:()=>field('field'),reply:()=>field('reply'),search:()=>field('search'),image:(id,n,name,version)=>{const x=el('img',{key:name},{width:'100%',borderRadius:'9px',border:'1px solid var(--border-weak)',display:'block'});x.alt='';x.src='/shot/'+id+'/'+n+'/'+name+'?k='+window.KEY+'&v='+version;return x}},act)
   app.firstChild?morph(app.firstChild,tree):app.append(tree)
-  // One real input survives every redraw, with its text and focus.
-  const place=app.querySelector('[data-field]');if(place&&input.parentNode!==place)place.append(input)
+  // The real inputs survive every redraw, with their text and focus.
+  for(const [name,node] of [['field',input],['reply',reply],['search',search]]){const place=app.querySelector('[data-'+name+']');if(place&&node.parentNode!==place)place.append(node)}
 }
 async function act(name,x){
   try{
-    if(name==='tab'||name==='agent'||name==='item'){state[name]=x;if(name==='item'){app.firstChild?.scrollTo(0,0);await refresh()}return draw()}
+    if(['tab','agent','seat','item','page','result','who','attempt','full'].includes(name)){
+      if(name==='item'&&x!==state.item)reply.value=''
+      state[name]=x
+      if(['item','page'].includes(name)){if(name==='page')state.item=null;state.attempt=state.full=undefined}
+      if(name==='attempt')state.full=undefined
+      if(name==='seat'){state.agent=null;await fetched()}
+      if(['item','page','attempt','full'].includes(name)){
+        // An item closes where it was opened.
+        const top=app.firstChild?.scrollTop||0
+        if(name==='item'&&x&&!state.back)state.back=top
+        if(state.item)await fetched()
+        draw()
+        if(name==='item'||name==='page')app.firstChild?.scrollTo(0,name==='item'&&!x?state.back||0:0)
+        if(name!=='attempt'&&name!=='full'&&!state.item)state.back=0
+      }
+      return draw()
+    }
+    if(name==='export'){const a=document.createElement('a');a.href='/export/'+x+'?k='+window.KEY;a.download='';a.click();return}
     if(name==='session')return
     if(name==='add'){const text=input.value.trim();if(!text)return input.focus();await post('backlog',{op:'add',text,id:undefined});input.value='';state.tab='backlog'}
+    else if(name==='answer'){const text=reply.value.trim();if(!text)return reply.focus();await post('backlog',{op:'answer',text,id:undefined,target:x});reply.value=''}
     else await post(name,x?.id!==undefined?{...x,id:undefined,target:x.id}:x)
     state.issue='';await refresh()
   }catch(e){state.issue=e.message;draw()}
 }
 const frame=document.querySelector('iframe')
+// The next answer may still be about the item that was open before.
+async function fetched(){while(busy)await new Promise(r=>setTimeout(r,30));await refresh()}
 async function refresh(){
   if(busy)return;busy=true
   try{
     data=await post('floor');data.skew=Date.now()-data.now
     const r=data.request,test=document.getElementById('test')
     test.style.display=r?'block':'none'
-    if(r&&r.id!==current){current=r.id;const w=r.width||1100,h=r.height||760,k=Math.min(396/w,.6);frame.style.cssText='width:'+w+'px;height:'+h+'px;transform:scale('+k+')';document.getElementById('stage').style.height=h*k+'px';frame.src=r.url}
+    if(r&&r.id!==current){current=r.id;const w=r.width||1100,h=r.height||760,room=innerWidth<560?Math.round(innerWidth*.46):396,k=Math.min(room/w,.6);test.style.width=(innerWidth<560?room:396)+'px';frame.style.cssText='width:'+w+'px;height:'+h+'px;transform:scale('+k+')';document.getElementById('stage').style.height=h*k+'px';frame.src=r.url}
     if(!r&&current){current='';frame.src='about:blank'}
     if(state.issue?.includes('expired'))state.issue=''
   }catch(e){state.issue=e.message}finally{busy=false}

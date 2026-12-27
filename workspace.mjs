@@ -8,6 +8,8 @@ const secret=/(?:-----BEGIN [^\n]*PRIVATE KEY|\b(?:token|secret|password|api[_-]
 // Files an agent may read. Everything else can only be used inside the sandbox.
 export const shareable=(f,data)=>!reject.test(f)&&!secret.test(data)
 const never=/(^|\/)(node_modules|\.git|\.env[^/]*|id_(rsa|ed25519)|[^/]*\.(?:pem|pfx|key|jks|sqlite\d*))($|\/)/i
+// Installed or generated folders. Git ignores them, a plain folder cannot.
+const generated=/(^|\/)(?:\.venv|venv|__pycache__|\.next|\.nuxt|\.cache|\.turbo|\.gradle|\.svelte-kit|\.DS_Store)$/
 export function diagnostic(text){
   return text.split('\n').filter(line=>!secret.test(line)).join('\n').slice(-2600)
 }
@@ -17,28 +19,75 @@ export function detectTests(base,files,p){
   const tests=Object.keys(files).filter(f=>/^(?:test|tests)\/[\w./-]+\.test\.[mc]?js$/.test(f))
   if(tests.length&&tests.every(f=>/['"]node:test['"]/.test(fs.readFileSync(base+'/'+f,'utf8'))))p.test=['node','--test',...tests]
 }
+// Long scans call this now and then, so the worker still counts as alive.
+export const pulse={beat(){}}
+let beaten=0
+export function breathe(){const now=Date.now();if(now-beaten>400){beaten=now;pulse.beat()}}
+// Content hashes by file identity. An unchanged file is read once per process.
+const known=new Map()
+export function digest(f,s,data){
+  const key=[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs].join(),old=known.get(f)
+  if(old?.key===key)return old
+  data??=fs.readFileSync(f)
+  const found={key,hash:hash(data),secret:!data.includes(0)&&secret.test(data.toString())}
+  if(known.size>400000)known.clear()
+  // A file written a moment ago can change again without a new timestamp.
+  if(Date.now()-s.ctimeMs>2000)known.set(f,found)
+  return found
+}
+// The files Git would track, or null when Git does not know this folder.
+function listed(dir){
+  const git=spawnSync('/usr/bin/git',['-C',dir,'ls-files','-z','--cached','--others','--exclude-standard'],{maxBuffer:2**30})
+  if(git.error&&git.error.code!=='ENOENT')throw Error('Could not list the project files: '+git.error.message)
+  if(git.status!==0)return null
+  const names=git.stdout.toString().split('\0').filter(Boolean)
+  // A folder that a surrounding repository ignores still is a project.
+  if(!names.length&&!fs.existsSync(dir+'/.git'))return null
+  return names
+}
 // `complete` keeps every tracked file except keys and environment files, for
-// applications that cannot start from a filtered copy.
+// applications that cannot start from a filtered copy. There is no size limit.
 export function snapshot(dir,to,exclude=[],complete=false){
-  const files={},git=spawnSync('/usr/bin/git',['-C',dir,'ls-files','-z','--cached','--others','--exclude-standard'],{maxBuffer:16777216})
-  let bytes=0
-  function visit(rel){
-    if((complete?never:reject).test(rel)||exclude.some(x=>rel===x||rel.startsWith(x+'/'))||rel.split('/').includes('..')||/[\x00-\x1f]/.test(rel))return
-    const f=path.join(dir,rel), s=fs.lstatSync(f,{throwIfNoEntry:false})
-    if(!s||s.isSymbolicLink()||fs.realpathSync(f)!==f)return
-    if(s.isDirectory()){if(git.status!==0)for(const item of fs.readdirSync(f))visit(rel+'/'+item);return}
-    if(!s.isFile()||s.size>16*1024*1024)return
-    if((bytes+=s.size)>(complete?1500:300)*1024*1024)throw Error('Project is too large. Select a smaller folder or set profile exclusions.')
-    const data=fs.readFileSync(f)
-    if(!complete&&!data.includes(0)&&secret.test(data.toString()))return
-    files[rel]=hash(data)
-    if(to){
-      fs.mkdirSync(path.dirname(path.join(to,rel)),{recursive:true})
-      fs.writeFileSync(path.join(to,rel),data,{mode:s.mode&0o755})
-    }
+  const files={}
+  function visit(rel,walk){
+    if((complete?never:reject).test(rel)||walk&&generated.test(rel)||exclude.some(x=>rel===x||rel.startsWith(x+'/'))||rel.split('/').includes('..')||/[\x00-\x1f]/.test(rel))return
+    breathe()
+    const f=path.join(dir,rel)
+    // A file can disappear or be unreadable. Neither stops the scan.
+    try{
+      const s=fs.lstatSync(f,{throwIfNoEntry:false})
+      if(!s||s.isSymbolicLink()||fs.realpathSync(f)!==f)return
+      if(s.isDirectory()){
+        // Git names a nested repository without listing its files.
+        const nested=walk?null:fs.existsSync(f+'/.git')?listed(f):[]
+        for(const item of (nested||fs.readdirSync(f)).sort())visit(rel.replace(/\/$/,'')+'/'+item,!nested)
+        return
+      }
+      if(!s.isFile()||s.size>16*1024*1024)return
+      const data=to?fs.readFileSync(f):undefined,{hash,secret}=digest(f,s,data)
+      if(!complete&&secret)return
+      if(to){
+        const dest=path.join(to,rel)
+        fs.mkdirSync(path.dirname(dest),{recursive:true})
+        fs.writeFileSync(dest,data,{mode:s.mode&0o755})
+      }
+      files[rel]=hash
+    }catch(e){if(!['ENOENT','EACCES','EPERM','ENOTDIR'].includes(e.code)||e.path&&!e.path.startsWith(dir))throw e}
   }
-  for(const name of (git.status===0?git.stdout.toString().split('\0').filter(Boolean):fs.readdirSync(dir)).sort())visit(name)
+  if(to)fs.mkdirSync(to,{recursive:true})
+  const names=listed(dir)
+  for(const name of (names||fs.readdirSync(dir)).sort())visit(name,!names)
   return files
+}
+// Copies a working folder. Clones share disk blocks, so size hardly matters.
+export async function clone(src,dest){
+  fs.mkdirSync(dest,{recursive:true})
+  const code=await new Promise((resolve,reject)=>{
+    const c=spawn('/bin/cp',['-cR',src+'/.',dest],{stdio:'ignore'})
+    c.on('error',reject);c.on('close',resolve)
+  })
+  if(code!==0)throw Error('Could not copy the working folder. Check the free disk space')
+  return dest
 }
 const sourceExt=/\.(?:html?|css|scss|js|ts|jsx|tsx|mjs|cjs|vue|svelte|py|rb|go|rs|java|swift|php|kt|cs|cpp|c|h|dart|ex|clj|lua)$/i
 export const editable=f=>sourceExt.test(f)&&!/(^|[/.\-_])(tests?|specs?|fixtures?|config|migrations?|deploy|scripts|infra|auth|security|ci|vendor|generated|snapshots?|baselines?|min)([/.\-_]|$)/i.test(f)
@@ -139,29 +188,22 @@ export function restricted(cwd,args,{env={},loopback=false}={}){
   return child
 }
 
-// Recognize standard local dev servers. No dependency installation or package lifecycle hooks.
-export function discover(dir,base,p){
-  const filename=base+'/package.json'
-  if(p.serve||p.command||p.route||!fs.existsSync(filename))return
-  const pkg=JSON.parse(fs.readFileSync(filename))
-  const dev=pkg.scripts?.dev||''
-  if(/^vite(?: |$)/.test(dev)){
-    p.serve=['node','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','{port}','--strictPort']
-    p.dependencies=true
-  }else if(/^next dev(?: |$)/.test(dev)){
-    p.serve=['node','node_modules/next/dist/bin/next','dev','-H','127.0.0.1','-p','{port}']
-    p.dependencies=true
-  }
-  if(p.dependencies&&!fs.existsSync(dir+'/node_modules'))throw Error('Missing local node_modules for the detected dev server')
-}
+// Installed parts a project needs to run. `true` means its own node_modules.
+export const parts=p=>p.dependencies===true?['node_modules']:Array.isArray(p.dependencies)?p.dependencies.filter(f=>typeof f==='string'&&f&&!path.isAbsolute(f)&&!f.split('/').includes('..')):[]
 // Copy-on-write clone. Asynchronous, so the worker keeps answering health checks.
 export async function dependencies(dir,cwd,p){
-  if(!p.dependencies)return
-  const src=dir+'/node_modules'
-  if(!fs.existsSync(src)||fs.realpathSync(src)!==src)throw Error('A local node_modules folder is required')
-  const code=await new Promise((resolve,reject)=>{
-    const c=spawn('/bin/cp',['-cR',src,cwd+'/node_modules'],{stdio:'ignore'})
-    c.on('error',reject);c.on('close',resolve)
-  })
-  if(code!==0)throw Error('Could not clone local dependencies into the test sandbox')
+  for(const f of parts(p)){
+    if(!fs.existsSync(dir+'/'+f))throw Error('A local '+f+' folder is required')
+    // A worktree often links to the installed parts of the main checkout.
+    const src=fs.realpathSync(dir+'/'+f)
+    fs.mkdirSync(path.dirname(cwd+'/'+f),{recursive:true})
+    const code=await new Promise((resolve,reject)=>{
+      const c=spawn('/bin/cp',['-cR',src,cwd+'/'+f],{stdio:'ignore'})
+      c.on('error',reject);c.on('close',resolve)
+    })
+    if(code!==0)throw Error('Could not clone local dependencies into the test sandbox')
+  }
 }
+// The notes a package manager leaves about what is installed. They change with
+// an install even when the lockfile of the project stays the same.
+export const installed=(dir,folders=['node_modules'])=>folders.filter(f=>/(^|\/)node_modules$/.test(f)).flatMap(f=>['.package-lock.json','.modules.yaml','.yarn-state.yml','.yarn-integrity'].map(x=>{try{return hash(fs.readFileSync(dir+'/'+f+'/'+x))}catch{return ''}}))

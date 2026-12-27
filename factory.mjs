@@ -8,7 +8,11 @@ if(action==='add'){
   console.log('Added #'+item.id+' · '+item.title);process.exit(0)
 }
 if(action==="replay"){await (await import("./replay.mjs")).replayPatch(process.cwd(),model);process.exit(0)}
-if(!['sprint','status','pause','stop','resume','team','finish','dashboard'].includes(action))throw Error('Use team or sprint with provider/model and a goal, add with a backlog item, or dashboard, finish, pause, resume, stop, replay, status')
+if(action==='sessions'){
+  const {control}=await import('./state.mjs')
+  console.log('Parallel sessions: '+control(process.cwd(),{action,count:model}).sessions.count);process.exit(0)
+}
+if(!['sprint','status','pause','stop','resume','team','finish','dashboard'].includes(action))throw Error('Use team or sprint with provider/model and a goal, add with a backlog item, sessions with a number, or dashboard, finish, pause, resume, stop, replay, status')
 const run=(action)=>{
   let raw
   for(let retry=0;retry<12;retry++){
@@ -31,6 +35,6 @@ if(['sprint'].includes(action)){
     if(!state.live && state.mode!==action)break
     if(!state.live && Date.now()-started>10000)throw Error('Worker ended early. See '+state.root+'/worker.log')
   }
-  if(!['Verified','Passed','Covered','Merged'].includes(state.phase))process.exitCode=1
+  if(!['Verified','Built','Passed','Covered','Merged'].includes(state.phase))process.exitCode=1
 }
 console.log(JSON.stringify(state,null,2))

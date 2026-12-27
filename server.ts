@@ -2,15 +2,18 @@ import {execFile} from 'node:child_process'
 import {Plugin,Rpc} from '@opencode/plugin'
 import path from 'node:path'
 import fs from 'node:fs'
+import os from 'node:os'
 import {attach,due,watchCommand} from './feed.mjs'
-import {control,engine,home,pulseAll,read} from './state.mjs'
+import {control,engine,home,inspect,pulseAll,read} from './state.mjs'
 import {createPicks,describeTeam,modelRef,parseModel,startTeam} from './team.mjs'
 import {dashboard} from './dashboard.mjs'
 import {act,add} from './backlog.mjs'
-import {live,shot,snapshot,watched} from './floor.mjs'
+import {exported,live,shot,snapshot,watched} from './floor.mjs'
 const payload={type:'object',properties:{data:{type:'string'}},required:['data'],additionalProperties:false} as const
 const rpc=Rpc.define({id:'software-factory',methods:{control:{input:payload,output:payload,errors:{}}},events:{}})
-const desktopOpen=()=>new Promise<boolean>(resolve=>execFile('/usr/bin/pgrep',['-f','OpenCode[^/]*\\.app/Contents/MacOS/'],{timeout:3000},error=>resolve(!error)))
+// Desktop can be the parent of this server. macOS pgrep leaves out its own
+// ancestors unless -a is given.
+const desktopOpen=()=>new Promise<boolean>(resolve=>execFile('/usr/bin/pgrep',['-af','OpenCode[^/]*\\.app/Contents/MacOS/'],{timeout:3000},error=>resolve(!error)))
 export default Plugin.define({
   id:'software-factory',
   async setup(ctx){
@@ -35,7 +38,7 @@ export default Plugin.define({
       }catch(e){if(!listen.signal.aborted)console.error('Software Factory live view',e)}
     })()
     // The panel reports in while it is open. The chat then only gets results.
-    let floorSeen=0,show:{session:string,at:number}|undefined
+    let floorSeen=0,show:{session:string,at:number,view?:string}|undefined
     // Started projects keep running while Desktop is open, even with no dashboard.
     const owner='desktop:'+process.pid
     let busy=false
@@ -106,13 +109,24 @@ export default Plugin.define({
         if(reply)await say(sessionID,...reply)
       }})
     await ctx.command.transform(editor=>{
+      const status=(sessionID:string):[string,string]=>{
+        show={session:sessionID,at:Date.now(),view:'status'}
+        return ['Factory status',describeTeam(dir)+'\nThe Status page in the Software Factory panel shows what was done, by which agent, with screenshots.']
+      }
+      const stop=():[string,string]=>{
+        control(dir,{action:'stop'})
+        return ['Factory stopped','Stopped. The backlog and everything on the factory branch are kept.\n'+describeTeam(dir)]
+      }
       editor.add(command('factory','Start the software factory on a goal, e.g. /factory add CSV export and fix chat errors',async(sessionID,focus)=>{
+        // These words alone ask for the other commands. They must never replace the goal.
+        if(/^status$/i.test(focus))return status(sessionID)
+        if(/^stop$/i.test(focus))return stop()
         const begin=async(model?:string):Promise<[string,string]>=>{
           const r=await startTeam(dir,{model,focus,owner})
           attach(home(dir),sessionID);show={session:sessionID,at:Date.now()}
           const project=path.basename(dir)
           const title={started:'Factory started',restarted:'Factory restarted with the new goal',resumed:'Factory resumed',running:'The factory is already running'}[r.result]
-          return [title+' in '+project+' · '+r.model+' · '+r.focus,title+' in the project '+project+' ('+dir+').\nGoal: '+r.focus+'\nModel: '+r.model+'\nThe agents plan a backlog and build it one item at a time while OpenCode Desktop is open. There is no limit on model calls. The Software Factory panel shows every agent live. /factory-add adds an item. /factory-status shows progress. /factory-stop ends it.']
+          return [title+' in '+project+' · '+r.model+' · '+r.focus,title+' in the project '+project+' ('+dir+').\nGoal: '+r.focus+'\nModel: '+r.model+'\nThe agents plan a backlog and build it one item at a time while OpenCode Desktop is open. There is no limit on model calls. The Software Factory panel shows every agent live. /factory-add adds an item. /factory-sessions 2 lets two sessions build at the same time. /factory-status shows progress. /factory-stop ends it.']
         }
         if(!focus)return begin()
         const model=await known(sessionID)
@@ -125,11 +139,13 @@ export default Plugin.define({
         const item=add(home(dir),{detail:text,source:'you',kind:'feature'},true)
         return ['Added #'+item.id+' · '+item.title,'Added to the top of the backlog as #'+item.id+'. The Planner writes its acceptance criteria when its turn comes.\n'+describeTeam(dir)]
       }))
-      editor.add(command('factory-status','Show what the factory is doing and what it shipped',()=>['Factory status',describeTeam(dir)]))
-      editor.add(command('factory-stop','Stop the factory in this project',()=>{
-        control(dir,{action:'stop'})
-        return ['Factory stopped','Stopped. The backlog and everything on the factory branch are kept.\n'+describeTeam(dir)]
+      editor.add(command('factory-sessions','Set how many sessions build at the same time, e.g. /factory-sessions 2',(_session,text)=>{
+        if(!/^\d+$/.test(text))throw Error('Choose how many sessions build at the same time, for example /factory-sessions 2. Now it is '+inspect(dir).sessions.count)
+        const {count}=control(dir,{action:'sessions',count:Number(text)}).sessions
+        return [count===1?'One session':count+' parallel sessions',(count===1?'The factory works with one session. Any other session finishes and ships its current item first.':'Up to '+count+' sessions work on the same goal, each on its own item. A further session starts once the one before it has started, and only if enough memory is free. The project tests run in every session, and model use grows with the number of sessions.')+'\n'+describeTeam(dir)]
       }))
+      editor.add(command('factory-status','Show what the factory is doing, and open the record of what was done',status))
+      editor.add(command('factory-stop','Stop the factory in this project',stop))
     })
     await ctx.rpc.register(rpc,{control:async message=>{
       try{
@@ -137,10 +153,20 @@ export default Plugin.define({
         const input=JSON.parse(message.data)
         if(input.action==='floor'){
           floorSeen=Date.now()
-          return {data:JSON.stringify({...snapshot(dir,input.item),show:show&&Date.now()-show.at<20000?show:undefined})}
+          return {data:JSON.stringify({...snapshot(dir,input.item,input),show:show&&Date.now()-show.at<20000?show:undefined})}
         }
-        if(input.action==='backlog'){act(home(dir),input);return {data:JSON.stringify(snapshot(dir,input.item))}}
-        if(input.action==='shot')return {data:JSON.stringify({png:shot(dir,input.id,input.name).toString('base64')})}
+        if(input.action==='backlog'){act(home(dir),input);return {data:JSON.stringify(snapshot(dir,input.item,input))}}
+        if(input.action==='shot')return {data:JSON.stringify({png:shot(dir,input.id,input.attempt,input.name).toString('base64')})}
+        if(input.action==='export'){
+          const {name,html}=exported(dir,input.id),base=os.homedir()+'/Downloads/'+name.slice(0,-5)
+          fs.mkdirSync(os.homedir()+'/Downloads',{recursive:true})
+          // An earlier export is never overwritten.
+          for(let i=1;;i++){
+            const file=base+(i>1?' '+i:'')+'.html'
+            try{fs.writeFileSync(file,html,{flag:'wx',mode:0o600});return {data:JSON.stringify({file})}}
+            catch(e:any){if(e.code!=='EEXIST'||i>99)throw e}
+          }
+        }
         if(input.action==='pick'){parseModel(input.model);picks.set(input.session,input.model);return {data:'{}'}}
         if(input.action==='picks')return {data:JSON.stringify(picks.list())}
         return {data:JSON.stringify(input.action==='dashboard'?await open():control(dir,input))}

@@ -1,15 +1,17 @@
-import {planWork,advance} from './planning.mjs'
-import {add,load} from './backlog.mjs'
+import {planWork,advance,guided} from './planning.mjs'
+import {add,attempts,load,record} from './backlog.mjs'
 import {prove} from './proof.mjs'
+import {buildUntested} from './untested.mjs'
 import fs from 'node:fs'
-import {hash,read,save} from './state.mjs'
-import {context,editable,applyEdits,outline,patch,snapshot} from './workspace.mjs'
+import {hash,read,save,spread,together} from './state.mjs'
+import {clone,context,editable,applyEdits,outline,patch,snapshot} from './workspace.mjs'
 import {local} from './web.mjs'
 import {targets,guard} from './metrics.mjs'
 import {caseKey,combine,laboratory,restore,signature} from './lab.mjs'
 
 const proposal='Return {"summary":"imperative commit title under 65 characters that names the user-visible change","cause":"why, for the commit message. State only what changed and why, nothing about testing","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}]}. Only listed editable files. Only address your assigned lane. The sources are current. Ignore older problems in test titles if already resolved. Keep edits minimal. Never repeat identical find and replace. JSON escape newlines. No edits to tests, configuration or requirements. Return empty edits if unsupported. If the cause is in a file you cannot see, return {"need":["relative/path"]} with up to 6 listed paths instead.'
-const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. enter presses Enter on the element. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 40 steps, and never drop a criterion to save steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. The operation back takes nothing and uses the browser Back button. The operation reload takes nothing and loads the current page again. When an address contains an id you cannot know, use remember with a short name such as "request" as value while the page is open. Later goto or url with the value "{request}" uses that address. Prefer this over several back steps. Waiting is built in. Assert the text a person sees, not a control that only shows on hover. An optional "viewport":"phone" on the test runs it at 390x844 pixels. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
+const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. enter presses Enter on the element. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 40 steps, and never drop a criterion to save steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. The operation back takes nothing and uses the browser Back button. The operation reload takes nothing and loads the current page again. When an address contains an id you cannot know, use remember with a short name such as "request" as value while the page is open. Later goto or url with the value "{request}" uses that address. Prefer this over several back steps. When a text or an input value is worded by the program and you cannot derive it, for example generated content, a date or a number, never guess it. Use remember with the selector of that element and a short name such as "spec" while it shows, then later text, contains, value or fill with exactly "{spec}" as value, for example to assert that it is the same after a reload. Always also assert something you do know, because comparing alone does not show that the text is right. Waiting is built in. Assert the text a person sees, not a control that only shows on hover. An optional "viewport":"phone" on the test runs it at 390x844 pixels. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
+const recalling=' A value such as {spec} is the text or address that the remember step of that name stored earlier in the same run. In the result, remembered shows that text.'
 const lanes={
   builder:'Repair the documented, reproduced failure. Check every later assertion too. The run stops at the first discrepancy. Supply the entire fix for this one behavior against the original source even on retry. Preserve the passing control.',
   architect:'Remove duplicate function logic, cycles or excessive branching as indicated by measurements. Preserve exports. For equivalent functions keep one implementation and let the other call it.',
@@ -25,25 +27,28 @@ export async function engineer(env){
   catch(e){
     // Every failed round leaves a record, so the next one does something different.
     if(!e.provider&&state.remember&&!state.recorded&&env.current()&&!/^(Cancelled|Source changed)/.test(e.message)){
-      try{state.remember('blocked',{journey:state.plan.title||state.plan.journey,reason:e.message.slice(0,300)})}catch{}
+      try{state.remember('blocked',{journey:state.plan.title||state.plan.journey,reason:e.message.slice(0,700)})}catch{}
     }
     throw e
-  }
+  }finally{await state.looking?.catch(()=>{})}
 }
 async function engineeringRound(env,state){
-  const {root,dir,run,profile,base,files,fingerprint,browser,ask,note,tell=()=>{},existing,live,current,carry=false,pool}=env
+  const {root,desk=root,dir,run,profile,base,files,fingerprint,browser,ask,note,tell=()=>{},existing,live,current,carry=false,pool}=env
   let area={directories:profile.scope||[]},route
   const lab=laboratory({...env,scope:()=>area.directories,building:()=>env.isBuilding?.()===true}),{verify}=lab
   const measure=(src,label)=>lab.measure(src,label,route)
-  const play=(src,test,label,live)=>lab.play(src,test,label,live,route)
+  const play=(src,test,label,live,slot)=>lab.play(src,test,label,live,route,slot)
   // Requested files must fit in full, or an agent keeps asking for them.
   const sizes=(src,wanted=[])=>wanted.reduce((n,f)=>n+Math.min(120000,fs.statSync(src+'/'+f,{throwIfNoEntry:false})?.size||0),0)
   const readSources=(src,focus,wanted)=>context(src,files,focus,{scope:area.directories,files:wanted,limit:large?Math.min(400000,Math.max(110000,sizes(src,wanted)+50000)):37000})
   let visual
-  const file=root+'/team.json',last=read(file)
+  const file=desk+'/team.json',last=read(file)
   const config=signature(profile)
   const team=last.config===config&&(last.baseline===fingerprint||carry)?last:{baseline:fingerprint,config,tests:[],history:[],round:0,files:[],...(carry?{round:last.round||0}:{})}
   if(team.baseline!==fingerprint)Object.assign(team,{baseline:fingerprint,run:undefined,patchHash:undefined,initial:undefined,files:[]})
+  // Saved tests that other sessions added or retired since the last round.
+  if(!team.run)env.share?.(team,config)
+  if(team.passed?.print===fingerprint)Object.assign(team,{checked:fingerprint,suite:team.passed.suite})
   const known=carry&&team.checked===fingerprint
   const shape=outline(files),large=shape.source>80
   const candidate=run+'/candidate',trial=run+'/trial',actions=[],results=[]
@@ -56,17 +61,17 @@ async function engineeringRound(env,state){
   function remember(outcome,extra={}){
     ensureCurrent()
     state.recorded=true
-    keepEvidence(root,run,plan)
-    const finish=advance(root,team,plan,profile.focus,outcome,extra.reason,{run,summary:extra.summary,files:extra.files||plan.files,result:first?{ok:first.ok,at:first.at}:undefined,test:tests[0]?.title})
+    if(plan.id&&['failed','rejected','blocked'].includes(outcome))record(root,plan.id,{failure:{at:new Date().toISOString(),outcome,reason:String(extra.reason||outcome).slice(0,1500),test:tests[0]?.title,criteria:plan.criteria,changes:actions.slice(-6).map(({role,status,reason})=>({role,status,reason:String(reason).slice(0,600)}))}})
+    const finish=advance(root,team,plan,profile.focus,outcome,extra.reason,{run,summary:extra.summary,untested:extra.untested,files:extra.files||plan.files,result:first?{ok:first.ok,at:first.at}:undefined,test:tests[0]?.title})
     team.explored=[...(team.explored||[]),(plan.title||plan.journey).slice(0,240)].slice(-150)
     team.history=[...team.history,{round,outcome,actions:actions.map(({role,status,reason})=>({role,status,reason:String(reason).slice(0,200)})),...extra}].slice(-12)
-    team.quiet=outcome==='verified'?0:1+(team.quiet||0)
+    team.quiet=['verified','untested'].includes(outcome)?0:1+(team.quiet||0)
     if(visual?.issues?.length)team.visualIssues=visual.issues.filter(x=>typeof x==='string').slice(0,8)
     save(file,team)
     finish()
   }
   note('Baseline',team.run?'Rebuilding the verified candidate':'Starting from a fresh project snapshot',info)
-  fs.cpSync(base,candidate,{recursive:true})
+  await clone(base,candidate)
   if(team.run){
     restore(team.run,candidate,team.patchHash)
     if(team.testHash!==hash(JSON.stringify(team.tests)))throw Error('Regression bank changed')
@@ -76,13 +81,24 @@ async function engineeringRound(env,state){
     if(suite.status==='failed')throw Error('Project tests failed')
     return suite
   }
+  // Saved tests and project tests use separate copies, so they can run together.
+  const checkAll=async(src,label,live,stale)=>{
+    let [checks,suite]=await together(()=>verify(src,tests,label,live,stale),()=>existing(src))
+    // A failure beside the browser tests counts only if it repeats alone.
+    if(suite.status==='failed')suite=browser&&tests.length?await checkSuite(src):(()=>{throw Error('Project tests failed')})()
+    return {checks,suite}
+  }
+  // The page on both screen sizes. A benchmark needs the machine for itself.
+  const survey=()=>spread([()=>measure(candidate,'before'),()=>browser?play(candidate,null,'initial'):undefined],profile.benchmark?1:2,job=>job())
   const suiteOnly=!browser&&!profile.command
-  if(suiteOnly&&!profile.test)throw Error('No executable checks configured')
+  if(suiteOnly&&!profile.test&&profile.untested===undefined)throw Error('No executable checks configured')
   const baselineSuite=known&&team.suite?team.suite:await existing(candidate)
   const suiteFailed=baselineSuite.status==='failed'
   const repeatSuite=suiteFailed||suiteOnly?await existing(candidate):undefined
   if(repeatSuite&&(baselineSuite.status!==repeatSuite.status||baselineSuite.exit!==repeatSuite.exit))throw Error('Project tests are unstable')
-  if(suiteOnly||suiteFailed)results.push({label:'baseline suite × 2',ok:!suiteFailed})
+  // Nothing can show the program at work, so a person approves every change.
+  const blind=suiteOnly&&!suiteFailed&&profile.untested!==undefined
+  if(profile.test&&(suiteOnly||suiteFailed))results.push({label:'baseline suite × 2',ok:!suiteFailed})
   if(large&&!profile.scope){
     if(team.scope?.focus!==profile.focus){
       note('Planner','Finding the parts of the project behind your focus')
@@ -94,8 +110,7 @@ async function engineeringRound(env,state){
     }
     area=team.scope
   }
-  let start=await measure(candidate,'before')
-  let view=browser?await play(candidate,null,'initial'):undefined
+  let [start,view]=await survey()
   if(team.tests.length&&!known){
     note('Regression',team.tests.length+' saved tests on the previous build',{before:start.metrics,suite:baselineSuite})
     if(!carry)await verify(candidate,team.tests,'history')
@@ -106,24 +121,23 @@ async function engineeringRound(env,state){
   }
   if(carry&&!known&&!suiteFailed){team.checked=fingerprint;team.suite=baselineSuite;save(file,{...team,round:round-1})}
   let sources=readSources(candidate,[profile.focus,...(large?[]:start.hints),team.history.at(-1)?.next].join(' '))
-  const evidence={baselineSuite,suiteOnly,focus:profile.focus,sources,view,assessment:start,history:team.history,covered:team.tests.map(x=>x.title),explored:team.explored,visualIssues:team.visualIssues,routes:area.routes,lanes:area.lanes}
+  const evidence={baselineSuite,suiteOnly,focus:profile.focus,sources,view,assessment:start,history:team.history,covered:team.tests.map(x=>x.title),explored:team.explored,visualIssues:team.visualIssues,routes:area.routes,lanes:blind?[]:area.lanes,...(blind?{untested:profile.untested}:{})}
   note(load(root).items.some(i=>['queued','active'].includes(i.status))?'Planning':'Scout','Looking for the next items',{before:start.metrics,suite:baselineSuite})
   // Behavior that stopped working after project changes is looked at first.
   for(const x of (team.recheck||[]).splice(0).reverse())add(root,{...x,kind:'check',source:'scout',criteria:[x.detail]},true)
-  const plan=await planWork(root,team,evidence,ask)
+  const plan=await planWork(root,team,evidence,ask,tell,{session:env.session,current,behind:env.behind})
   save(run+'/plan.json',plan)
   Object.assign(state,{plan,remember})
   env.onItem?.(plan)
   const feature=plan.kind==='feature'
   let tests=[],control,first,repeat,frozen,built=false
   env.isBuilding=()=>feature&&!built
-  const task={title:plan.title,kind:plan.kind,criteria:plan.criteria,journey:plan.journey,lane:plan.lane,files:plan.files,reason:plan.reason,focus:profile.focus}
+  const task={title:plan.title,kind:plan.kind,criteria:plan.criteria,journey:plan.journey,lane:plan.lane,files:plan.files,instructions:plan.instructions,answers:plan.answers,unseen:plan.unseen,focus:profile.focus}
   note('Planning',plan.journey,{task,remainingTasks:plan.queue.length})
   if(browser&&plan.route&&plan.route!==(profile.route||'/')){
     route=plan.route
     try{
-      start=await measure(candidate,'before')
-      view=await play(candidate,null,'initial')
+      ;[start,view]=await survey()
     }catch(e){
       // The journey may expect an error page there. Measure the start page instead.
       if(!/preview failed|Preview did not load/i.test(e.message))throw e
@@ -135,11 +149,12 @@ async function engineeringRound(env,state){
   if(plan.lane)roles=roles.filter(r=>r===plan.lane)
   else if(large||feature)roles=[]
   if(!plan.lane)roles=[]
-  if(plan.covered||suiteOnly&&!suiteFailed){
+  if(plan.covered||suiteOnly&&!suiteFailed&&!blind){
     remember('covered',{next:plan.next})
     note('Covered','No open work within the goal. Watching for changes.',{next:plan.next})
     return
   }
+  if(blind)return buildUntested({env,plan,task,start,candidate,trial,files,wanted:plan.files,readSources,checkSuite,measure,remember,ensureCurrent,actions,results,team,config,suite:baselineSuite})
   function lockCases(){
     frozen=JSON.stringify(tests)
     save(run+'/test.json',tests)
@@ -151,23 +166,31 @@ async function engineeringRound(env,state){
     note('Reproduce','Using the unchanged project suite',{next:plan.next})
   }else{
     note('Designer',plan.title||plan.journey,{next:plan.queue[0]?.title||plan.next})
-    const testRequest=''+(feature?'This item is a feature that does not exist yet. Primary is its acceptance test. It must cover the criteria through visible labels and results, fail today only because the feature is missing, and pass once it is built. Address new controls by their visible text or accessible label as named in the criteria, never by invented ids or classes. ':'')+'Return {"primary":TEST,"adjacent":TEST}. For measured technical work return an ordinary passing smoke test of documented behavior and a control. The runner independently audits metrics. For a behavioral task test ONLY the current journey with primary. Do not assert incidental headings, spacing or styling. Assert every documented outcome of the action including each changed field. Choose a distinct known passing control for adjacent. Do not test unrelated reported defects. Derive exact expected values from requirements. The title states the journey and expected outcome. '+(browser?schema:'Each TEST is {"title":"...","input":"a single CLI argument","expected":"exact trimmed stdout","exit":0}.')
-    const explore=' If you cannot see the controls or states this journey needs, first return {"explore":{"route":"/path","steps":[...]}} with the same step operations. You then receive the resulting page. Explore until you know the exact selectors, then return the tests.'
+    const testRequest=(feature?'This item is a feature that does not exist yet. Primary is its acceptance test. It must cover the criteria through visible labels and results, fail today only because the feature is missing, and pass once it is built. Address new controls by their visible text or accessible label as named in the criteria, never by invented ids or classes. ':'')+'Return {"primary":TEST,"adjacent":TEST}. For measured technical work return an ordinary passing smoke test of documented behavior and a control. The runner independently audits metrics. For a behavioral task test ONLY the current journey with primary. Do not assert incidental headings, spacing or styling. Assert every documented outcome of the action including each changed field. Choose a distinct known passing control for adjacent. Do not test unrelated reported defects. Derive exact expected values from requirements. The title states the journey and expected outcome. '+(browser?schema:'Each TEST is {"title":"...","input":"a single CLI argument","expected":"exact trimmed stdout","exit":0}.')
+    const lessons=' rejectedTests lists every earlier test for this item with the reason it was rejected, also from earlier attempts. Read all of them and avoid every one of these mistakes, not only the last.'
+    const explore=' If you cannot see the controls or states this journey needs, first return {"explore":[{"route":"/path","steps":[...]}]} with the same step operations. You then receive each resulting page. Ask for up to 4 pages or states at once, because every further request takes time. Each starts in a fresh session. Explore until you know the exact selectors, then return the tests.'
     const tries=large?4:2,most=large?9:5,observations=[]
+    const rejectedTests=()=>plan.id?attempts(root,plan.id).rejected:[]
     let feedback,looks=0,turns=0
     for(let i=0;i<tries;){
+      let proposed
       try{
         const reuse=!i&&(plan.lane||plan.covered===true)&&team.tests.length>=2
-        const pair=reuse?{primary:team.tests[0],adjacent:team.tests[1]}:await ask('designer',testRequest+(browser&&looks<most?explore:''),{plan:task,startPage:route||profile.route||'/',warmServer:pool?'Records from earlier tests persist. Create your own with {unique}. Never assume empty lists or exact totals.':undefined,sources,view,observations,feedback,passingControls:team.tests.slice(0,2)})
+        const pair=reuse?{primary:team.tests[0],adjacent:team.tests[1]}:await ask('designer',testRequest+(rejectedTests().length?lessons:'')+guided(plan)+(browser&&looks<most?explore:''),{plan:task,startPage:route||profile.route||'/',warmServer:pool?'Records from earlier tests persist. Create your own with {unique}. Never assume empty lists or exact totals.':undefined,sources,view,observations,feedback,rejectedTests:rejectedTests(),passingControls:team.tests.slice(0,2)})
         if(browser&&pair.explore&&looks<most){
           looks++
-          const steps=Array.isArray(pair.explore.steps)?pair.explore.steps:[]
+          const wanted=[pair.explore].flat().filter(x=>x&&typeof x==='object').slice(0,4)
+          if(!wanted.length)wanted.push({})
           note('Designer','Looking at the page before writing the test · '+looks)
-          observations.push({steps,...await lab.explore(candidate,{title:'Explore',route:local(pair.explore.route)?pair.explore.route:route,steps},'explore-'+looks)})
-          if(observations.length>3)observations.shift()
+          observations.push(...await spread(wanted,4,async(x,n)=>{
+            const steps=Array.isArray(x.steps)?x.steps:[]
+            return {steps,...await lab.explore(candidate,{title:'Explore',route:local(x.route)?x.route:route,steps},'explore-'+looks+(n?'-'+n:''))}
+          }))
+          observations.splice(0,observations.length-Math.max(3,wanted.length))
           continue
         }
         i++
+        if(!reuse)proposed=pair.primary
         for(const t of [pair.primary,pair.adjacent])if(browser&&route&&t&&t.route===undefined)t.route=route
         tests=trimBank(combine(team.tests,pair.primary,pair.adjacent,!!browser),pool?16:24)
         control=await play(candidate,tests[1],'control')
@@ -184,28 +207,40 @@ async function engineeringRound(env,state){
         tell('Tester',first.ok?'Works as expected':'Fails'+(first.at!=null?' at step '+(first.at+1)+(tests[0].steps?.[first.at]?' ('+tests[0].steps[first.at].op+' '+tests[0].steps[first.at].selector+')':''):''))
         if(first.ok===false&&browser&&!reuse){
           note('Triage',feature?'Checking that the acceptance test matches the criteria':'Deciding whether the failure is a product defect or a wrong test')
-          const verdict=await ask('verifier',feature?'Return {"defect":true,"reason":"..."}. An acceptance test was written before the feature exists, so it fails. Set defect true if it checks the criteria fairly and fails because the feature is missing. Set defect false if it fails earlier for another reason, tests something else, demands details the criteria do not name, or uses selectors that only one particular implementation could satisfy.':'Return {"defect":true,"reason":"..."}. A generated test failed on the current product. Decide whether the product behaves wrongly for a user, judged by documentation, source code and the screenshot. Set defect false if the test expects undocumented behavior, exact incidental wording, uses a wrong selector or value, does not wait for an intermediate step, or depends on something the local test environment lacks. When unsure, set defect false.',{plan:task,test:tests[0],result:first,sources},run+'/before.png')
+          // The second run of the test does not have to wait for the answer.
+          const [verdict,second]=await together(()=>ask('verifier',feature?'Return {"defect":true,"reason":"..."}. An acceptance test was written before the feature exists, so it fails. Set defect true if it checks the criteria fairly and fails because the feature is missing. Set defect false if it fails earlier for another reason, tests something else, demands details the criteria do not name, or uses selectors that only one particular implementation could satisfy.'+recalling:'Return {"defect":true,"reason":"..."}. A generated test failed on the current product. Decide whether the product behaves wrongly for a user, judged by documentation, source code and the screenshot. Set defect false if the test expects undocumented behavior, exact incidental wording, uses a wrong selector or value, does not wait for an intermediate step, or depends on something the local test environment lacks. When unsure, set defect false.'+recalling,{plan:task,test:tests[0],result:first,sources},run+'/before.png'),()=>play(candidate,tests[0],'reproduce').catch(error=>({error})))
           if(verdict.defect===false){
             const page=first.page;first=undefined
             throw Object.assign(Error('The test was wrong, not the product. '+String(verdict.reason).slice(0,600)),{page})
           }
+          repeat=second
         }
         lockCases()
         break
       }catch(e){
+        // Kept right away, so an interrupted round does not repeat the mistake either.
+        if(plan.id&&!e.provider&&current()&&proposed)record(root,plan.id,{rejected:{attempt:plan.attempt,test:JSON.stringify(proposed).length<12000?proposed:{title:proposed.title},reason:e.message.slice(0,900)}})
         if(e.provider||i>=tries||++turns>tries+3||!current())throw e
-        feedback={error:e.message,rejected:tests[0],page:e.page}
+        feedback={error:e.message,rejected:proposed,page:e.page}
         note('Designer','Regenerating an invalid test before locking assertions')
       }
     }
     if(browser)note('Visual review','Inspecting the baseline image and locked primary case')
-    visual=browser?await ask('inspector','Review these images of the same journey. The first shows the desktop layout after the interaction, the second a phone. Look for problems that matter for the user focus. Return {"observed":"...","issues":["..."],"imageReceived":true}. The imageReceived flag means the image was delivered, regardless of UI quality. Set false only if no image was received.',{journey:plan.journey},[run+'/before.png',run+'/before-mobile.png']):undefined
-    if(browser&&(visual?.imageReceived!==true||!visual.observed))throw Error('Visual review unavailable')
-    note('Reproduce',tests[0].title,{visual,testCount:tests.length})
-    repeat=await play(candidate,tests[0],'reproduce')
+    // Only the ux lane works from this review. Everyone else goes on meanwhile.
+    state.looking=browser?ask('inspector','Review these images of the same journey. The first shows the desktop layout after the interaction, the second a phone. Look for problems that matter for the user focus. Return {"observed":"...","issues":["..."],"imageReceived":true}. The imageReceived flag means the image was delivered, regardless of UI quality. Set false only if no image was received.',{journey:plan.journey},[run+'/before.png',run+'/before-mobile.png']):undefined
+    state.looking?.catch(()=>{})
+    note('Reproduce',tests[0].title,{testCount:tests.length})
+    repeat??=await play(candidate,tests[0],'reproduce')
+    if(repeat.error)throw repeat.error
     save(run+'/baseline-checks.json',{first,repeat,control})
     results.push({label:'primary',ok:first.ok},{label:'repeat',ok:repeat.ok},{label:'control',ok:control.ok})
     if(!control.ok||control.errors||first.ok!==repeat.ok||first.at!==repeat.at||first.exit!==repeat.exit)throw Error('Unstable reproducer or failing control')
+  }
+  const reviewed=async()=>{
+    if(!state.looking||visual)return
+    const seen=await state.looking
+    if(seen?.imageReceived!==true||!seen.observed)throw Error('Visual review unavailable')
+    visual=seen
   }
   save(run+'/suite-before.json',{baselineSuite,repeatSuite})
   // One independently reviewed improvement per round. Rotate an unproductive lane.
@@ -220,6 +255,7 @@ async function engineeringRound(env,state){
   for(const role of roles){
     if(!current())throw Error('Cancelled')
     if(role!=='builder'&&!targets(role,measured.metrics).length)continue
+    if(role==='ux')await reviewed()
     note(role[0].toUpperCase()+role.slice(1),feature?building:lanes[role],{after:measured.metrics})
     let relevant,allowed
     const gather=()=>{
@@ -242,7 +278,7 @@ async function engineeringRound(env,state){
       }
     }
     for(let attempt=0;attempt<(feature?4+reviews:large?3:2)||combined;attempt++){
-      const fix=combined||await ask(role,feature?building:lanes[role]+' Work on this task alone. Every changed region must be necessary to pass the primary test or directly improve a measured target. Separate independent concerns. '+proposal,{...input,previous},role==='ux'?run+'/before-mobile.png':role==='builder'&&browser?run+'/before.png':undefined)
+      const fix=combined||await ask(role,(feature?building:lanes[role]+' Work on this task alone. Every changed region must be necessary to pass the primary test or directly improve a measured target. Separate independent concerns. '+proposal)+guided(plan),{...input,previous},role==='ux'?run+'/before-mobile.png':role==='builder'&&browser?run+'/before.png':undefined)
       combined=undefined
       if(feature&&Array.isArray(fix.create)&&fix.create.length)fix.edits=[...(Array.isArray(fix.edits)?fix.edits:[]),...fix.create.slice(0,16).map(x=>({file:x?.file,create:x?.content}))]
       if(Array.isArray(fix.need)&&!fix.edits?.length&&requests<(feature?7:5)){
@@ -260,11 +296,28 @@ async function engineeringRound(env,state){
       if(!fix.edits?.length){actions.push({role,status:'skipped',reason:fix.cause||(fix.need?'Asked for more files than one attempt allows':'No supported change proposed')});break}
       try{
         if(fix.edits.some(e=>e.create===undefined&&!allowed.includes(e.file)))throw Error('Out of scope. Use only '+allowed.join(', '))
-        fs.cpSync(candidate,trial,{recursive:true})
+        await clone(candidate,trial)
         applyEdits(trial,files,fix.edits)
         note('Checking',role+' · '+fix.cause)
         const removed=[]
-        let next,gains
+        let next,gains,checks,passed
+        // A saved test that also fails without the change cannot judge the change.
+        const outdated=[]
+        const stale=async(t,i,e)=>{
+          if(i<2||!(await recheck(lab,candidate,[t],'stale-'+i)).failed.length)return false
+          outdated.push({test:t,error:e.message})
+          tell('Tester','Set aside an outdated saved test. It fails without the change too: '+t.title)
+          return true
+        }
+        const checkTrial=async()=>{
+          // A long project suite would only delay the news of a failed test.
+          if(suite.seconds<60)({checks,suite:passed}=await checkAll(trial,'trial-'+role,false,stale))
+          else{checks=await verify(trial,tests,'trial-'+role,false,stale);passed=await checkSuite(trial)}
+          if(!outdated.length)return
+          const gone=new Set(outdated.map(x=>caseKey(x.test)))
+          tests=tests.filter(t=>!gone.has(caseKey(t)));lockCases()
+          retire(team,team.tests.filter(t=>!gone.has(caseKey(t))),outdated.splice(0))
+        }
         for(;;){
           next=await measure(trial,'trial-'+role)
           if(next.controls<measured.controls)throw Error('Visible mobile control count decreased')
@@ -278,7 +331,9 @@ async function engineeringRound(env,state){
             fs.writeFileSync(run+'/proof.json',JSON.stringify(proof,null,2),{mode:0o600})
             evidenceOfChange={proof,proofHash:hash(JSON.stringify(proof))};break
           }
-          evidenceOfChange=await prove({role,run,parent:candidate,trial,edits:fix.edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior:measured.metrics,next:next.metrics,gains,trim:removed.length<16})
+          // A change that breaks something is rejected before each edit is examined.
+          if(!checks)await checkTrial()
+          evidenceOfChange=await prove({role,run,parent:candidate,trial,edits:fix.edits,first,suiteFailed,baselineSuite,tests,play,existing,measure,prior:measured.metrics,next:next.metrics,gains,trim:removed.length<16,lanes:pool?['work','stable']:Array(lab.parallel).fill()})
           if(!evidenceOfChange.removed)break
           removed.push(evidenceOfChange.removed)
           note('Revising','Removed an unnecessary edit. Rechecking the smaller change.')
@@ -287,13 +342,12 @@ async function engineeringRound(env,state){
           const loaded=await play(trial,null,'startup')
           if(loaded.body!==view.body||loaded.errors>view.errors)throw Error('Startup changed initial page content or introduced an error')
         }
-        const checks=await verify(trial,tests,'trial-'+role)
-        const passed=await checkSuite(trial)
+        if(!checks||removed.length)await checkTrial()
         if(feature){
           // The verifier sends unfinished work straight back to the builder.
           note('Verifier','Reviewing the feature against its acceptance criteria')
           const shown=await lab.showcase(trial,tests[0],first?.at)
-          approved=await ask('verifier',approving,{plan:task,test:tests[0],checks,evidence:shown.evidence,change:fix.edits,summary:fix.summary,explanation:fix.cause,sources:relevant},shown.images.length?shown.images:[run+'/built.png',run+'/trial-builder-mobile.png'].filter(f=>fs.existsSync(f)))
+          approved=await ask('verifier',approving+guided({answers:plan.answers,unseen:plan.unseen}),{plan:task,test:tests[0],checks,evidence:shown.evidence,change:fix.edits,summary:fix.summary,explanation:fix.cause,sources:relevant},shown.images.length?shown.images:[run+'/built.png',run+'/trial-builder-mobile.png'].filter(f=>fs.existsSync(f)))
           if(approved.accept!==true)throw Error('Sent back by the Verifier. '+String(approved.reason)+(approved.missing?.length?' Missing: '+approved.missing.join('; '):''))
         }
         if(feature)fs.rmSync(draft,{force:true})
@@ -319,16 +373,18 @@ async function engineeringRound(env,state){
         if(sentBack&&reviews<3)reviews++
         if(feature&&(sentBack||!read(draft,null)?.reviewed))save(draft,{edits:fix.edits,reason:e.message.slice(0,3000),reviewed:sentBack})
         previous={rejected:fix.edits,serverErrors:e.serverErrors,reason:e.message,failedStep:e.step,page:e.page}
-        actions.push({role,status:'rejected',reason:e.message})
+        actions.push({role,status:'rejected',at:Date.now(),reason:e.message})
         tell('Tester','The change was rejected. '+e.message)
         note('Revising',e.message)
       }finally{fs.rmSync(trial,{force:true,recursive:true})}
     }
     if(role==='builder'&&!accepted.length){
+      await reviewed()
       remember('failed',{journey:plan.title||plan.journey,next:plan.next,reason:actions.at(-1)?.reason})
       throw Error('Could not verify a repair. '+actions.at(-1).reason)
     }
   }
+  await reviewed()
   const completed={journey:plan.title||plan.journey,next:plan.queue[0]?.title||plan.next}
   if(!accepted.length){
     if(first?.errors||repeat?.errors)throw Error('Page errors during replay')
@@ -345,22 +401,22 @@ async function engineeringRound(env,state){
   const changed=[...new Set([...team.files,...accepted.map(e=>e.file)])].filter(f=>hash(fs.readFileSync(candidate+'/'+f))!==files[f])
   const diff=patch(run,changed.map(file=>({file})))
   // Verify the exact patch a reviewer receives, rebuilt independently of trial edits.
-  fs.cpSync(base,trial,{recursive:true})
+  await clone(base,trial)
   restore(run,trial,hash(diff),'proposal.diff')
   for(const name of changed)if(hash(fs.readFileSync(trial+'/'+name))!==hash(fs.readFileSync(candidate+'/'+name)))throw Error('Patch did not reconstruct '+name)
   fs.rmSync(candidate,{recursive:true});fs.renameSync(trial,candidate)
   note('Validation','Rerunning the complete regression bank on the combined patch',{after:measured.metrics,suite})
-  const finalChecks=await verify(candidate,tests,'after-1',live)
-  await verify(candidate,tests,'after-2')
+  // The same content passed once as a trial. This is the second pass.
+  let finalChecks
+  ;({checks:finalChecks,suite}=await checkAll(candidate,'after-1',live))
   const finalMetrics=await measure(candidate,'after')
   if(team.initial&&!carry)guard(team.initial,finalMetrics.metrics,'builder')
   guard(start.metrics,finalMetrics.metrics,feature?'feature':roles[0]==='builder'?'builder':undefined)
   guard(measured.metrics,finalMetrics.metrics)
   for(const a of actions.filter(x=>x.status==='passed'))guard(start.metrics,finalMetrics.metrics,feature?'feature':a.role)
-  suite=await checkSuite(candidate)
   results.push({label:suiteOnly?'final project suite':'final replay · '+tests.length+' cases',ok:true})
   if(!approved)note('Verifier','Independent review of the patch, measurements and locked tests')
-  const review=approved||await ask('verifier','Return {"accept":true,"reason":"...","next":"..."}. Evaluate this round using the per-region omissions in proof, the priority and the cumulative diff. Earlier promoted changes are already verified and out of scope. Reject a functional change that fixes any independent workflow without its own failing case. Passing controls must stay intact. For technical work a single measurable gain is sufficient. Require meaningful tests, preserved behavior, no metric gaming, no defects introduced. A functional fix needs a reproduced failure and two passes. For a library with suiteOnly, the unchanged project suite supplies these checks. Architecture, UX and performance changes instead require measured gains and passing regression cases. A missing optional project test command is allowed. Reject unrelated changes and changes that do not serve the user focus. In next recommend one testable engineering task only. No release, merge, or deployment advice.',{requirements:sources.excerpt['README.md'],plan:task,proof:evidenceOfChange.proof,tests,first,repeat,control,suiteOnly,repeatSuite,actions,earlier:team.history,baselineSuite,suite,finalChecks,finalMetrics,diff},browser?[run+'/after-1.png',run+'/after-mobile.png']:undefined)
+  const review=approved||await ask('verifier',guided({unseen:plan.unseen}).trim()+' Return {"accept":true,"reason":"...","next":"..."}. Evaluate this round using the per-region omissions in proof, the priority and the cumulative diff. Earlier promoted changes are already verified and out of scope. Reject a functional change that fixes any independent workflow without its own failing case. Passing controls must stay intact. For technical work a single measurable gain is sufficient. Require meaningful tests, preserved behavior, no metric gaming, no defects introduced. A functional fix needs a reproduced failure and two passes. For a library with suiteOnly, the unchanged project suite supplies these checks. Architecture, UX and performance changes instead require measured gains and passing regression cases. A missing optional project test command is allowed. Reject unrelated changes and changes that do not serve the user focus. In next recommend one testable engineering task only. No release, merge, or deployment advice.',{requirements:sources.excerpt['README.md'],plan:task,proof:evidenceOfChange.proof,tests,first,repeat,control,suiteOnly,repeatSuite,actions,earlier:team.history,baselineSuite,suite,finalChecks,finalMetrics,diff},browser?[run+'/after-1.png',run+'/after-mobile.png']:undefined)
   if(review.accept!==true){
     remember('rejected',{...completed,reason:review.reason,next:review.next})
     throw Error('Independent review rejected the change. '+review.reason)
@@ -395,26 +451,19 @@ export function trimBank(tests,max){
   return out
 }
 export async function recheck(lab,src,tests,label){
-  const kept=[],failed=[]
-  for(const [i,t] of tests.entries()){
-    let error
-    for(let n=0;n<2;n++){
-      try{await lab.verify(src,[t],label+'-'+i);error=undefined;break}catch(e){if(e.provider||/readiness|Cancelled/.test(e.message))throw e;error=e.message}
-    }
-    if(error)failed.push({test:t,error});else kept.push(t)
+  const errors=[]
+  const once=async(t,i)=>{
+    try{await lab.verify(src,[t],label+'-'+i);errors[i]=undefined}
+    catch(e){if(e.provider||/readiness|Cancelled/.test(e.message))throw e;errors[i]=e.message}
   }
-  return {kept,failed}
+  await spread(tests,lab.parallel||1,once)
+  // Only a test that also fails alone has really failed.
+  for(const [i,t] of tests.entries())if(errors[i])await once(t,i)
+  return {kept:tests.filter((t,i)=>!errors[i]),failed:tests.flatMap((test,i)=>errors[i]?[{test,error:errors[i]}]:[])}
 }
 // New project code can change behavior on purpose. Investigate, do not block forever.
 export function retire(team,kept,failed){
   if(!failed.length)return
   team.tests=kept;team.testHash=hash(JSON.stringify(kept))
   team.recheck=[...(team.recheck||[]),...failed.map(({test,error})=>({title:'Recheck: '+test.title.slice(0,75),detail:'Recheck after project changes. '+test.title+'. Earlier check: '+error.slice(0,400),route:test.route}))]
-}
-
-// Screenshots and the change outlive the short-lived run folder.
-export function keepEvidence(root,run,plan){
-  if(!plan.id)return
-  const to=root+'/evidence/'+plan.id
-  for(const [from,name] of [['before.png','before.png'],['after-1.png','after.png'],['before-mobile.png','before-phone.png'],['after-mobile.png','after-phone.png'],['feature-desktop-after-use.png','after.png'],['feature-phone-before-use.png','after-phone.png'],['test.json','test.json'],['proposal.diff','change.patch'],['change.patch','change.patch']])if(fs.existsSync(run+'/'+from)){fs.mkdirSync(to,{recursive:true});fs.copyFileSync(run+'/'+from,to+'/'+name)}
 }

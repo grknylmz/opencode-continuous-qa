@@ -3,14 +3,14 @@ import path from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {hash,read,save} from './state.mjs'
-import {dependencies,diagnostic,restricted} from './workspace.mjs'
+import {breathe,dependencies,diagnostic,installed,restricted} from './workspace.mjs'
 import {freePort,ready} from './web.mjs'
 
 // Keeps a few sandboxed copies of the project warm across rounds. Starting a
 // large application for every check would take longer than the checks.
 export function createPool({root,dir,profile,track=c=>c,tell=()=>{}}){
   const home=root+'/slots',pids=home+'/servers.json',slots=new Map()
-  const lockfile=()=>['package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lock'].map(f=>dir+'/'+f).filter(f=>fs.existsSync(f)).map(f=>hash(fs.readFileSync(f))).join()
+  const lockfile=()=>['package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lock'].map(f=>dir+'/'+f).filter(f=>fs.existsSync(f)).map(f=>hash(fs.readFileSync(f))).join()+(Array.isArray(profile().dependencies)?profile().dependencies.join()+installed(dir,profile().dependencies).join():'')
   function reap(){
     for(const {pid,cwd} of read(pids,[])){
       if(!Number.isInteger(pid)||pid<2)continue
@@ -49,6 +49,7 @@ export function createPool({root,dir,profile,track=c=>c,tell=()=>{}}){
   async function sync(name,src){
     const s=await slot(name),next={},changed=[]
     for(const f of walk(src)){
+      breathe()
       const data=fs.readFileSync(src+'/'+f)
       next[f]=hash(data)
       if(s.files[f]===next[f]&&fs.existsSync(s.cwd+'/'+f))continue
@@ -93,14 +94,21 @@ export function createPool({root,dir,profile,track=c=>c,tell=()=>{}}){
     s.origin=origin;s.child=child
     tell('Team','The app is running ('+Math.round((Date.now()-began)/1000)+' s)')
   }
+  // Checks that run side by side share one server. Only the first prepares it.
+  const queue=new Map()
+  function inTurn(name,fn){
+    const job=(queue.get(name)||Promise.resolve()).then(fn)
+    queue.set(name,job.catch(()=>{}))
+    return job
+  }
   return {
-    async backend(name,src){
+    backend:(name,src)=>inTurn(name,async()=>{
       const changed=await sync(name,src),s=slots.get(name)
       const dead=!s.origin||s.child.exitCode!==null||s.child.signalCode
       if(dead||changed.some(f=>/(^|\/)(package(-lock)?\.json|next\.config\.\w+|vite\.config\.\w+|drizzle\/)/.test(f)))await start(s)
       else if(changed.length)await wait(1500) // Let the development server notice the edit.
       return s.origin
-    },
+    }),
     // Server errors logged during a check explain a failed page better than its status.
     mark:name=>fs.statSync(home+'/'+name+'.log',{throwIfNoEntry:false})?.size||0,
     errors(name,from){
@@ -110,7 +118,7 @@ export function createPool({root,dir,profile,track=c=>c,tell=()=>{}}){
       const found=[...new Set(text.split('\n').filter(l=>/⨯|\b\w*Error: |Module not found|Parsing .* failed/.test(l)&&!/aborted|ECONNRESET/.test(l)).map(l=>l.trim().slice(0,300)))]
       return found.length?diagnostic(found.slice(0,8).join('\n')):undefined
     },
-    async workspace(name,src){await sync(name,src);return slots.get(name).cwd},
+    workspace:(name,src)=>inTurn(name,async()=>{await sync(name,src);return slots.get(name).cwd}),
     close(){for(const s of slots.values())stop(s);fs.rmSync(pids,{force:true})}
   }
 }
