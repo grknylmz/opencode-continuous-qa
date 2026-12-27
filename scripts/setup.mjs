@@ -50,6 +50,7 @@ function run(){
   // A project can have several sessions, each with its own worker.
   const active=[base,old].some(top=>stat(top+'/projects')&&fs.readdirSync(top+'/projects').some(id=>{
     const root=top+'/projects/'+id
+    if(!stat(root)?.isDirectory())return false
     return works(root)||stat(root+'/sessions')?.isDirectory()&&fs.readdirSync(root+'/sessions').some(n=>works(root+'/sessions/'+n))
   }))
   check(!active,'Stop running Software Factory workers before changing the installation.')
