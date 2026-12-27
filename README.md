@@ -54,11 +54,17 @@ The **Software Factory** panel shows the production line, each agent with its ow
 | Builder | Writes the code, including new files. |
 | Tester | Runs the app in a sandbox and the tests in a real browser. A program, not a model. |
 | Inspector | Looks at the desktop and phone screenshots. |
-| Verifier | Approves the work or sends it back with what is missing. |
+| Verifier | Reviews the code and, for features, screenshots of the feature in use on desktop and phone. Approves the work or sends it back with what is missing. |
 | Shipper | Commits and merges. A program, not a model. |
 | UX, Architect, Performance | Take measured problems: narrow layouts, duplicate code, slow loading. |
 
-An item moves through **Plan, Test first, Build, Inspect, Approve** and **Ship**. Its test must fail before the build and pass after it, and every earlier test and the project's own tests must still pass. For fixes, the factory also removes each changed part in turn to see whether it was needed. After two failed attempts an item moves to **Needs you**, with the reason, and the next one starts. These checks lower the risk. They do not replace your review.
+An item moves through **Plan, Test first, Build, Inspect, Approve** and **Ship**. Its test must fail before the build and pass after it, and every earlier test and the project's own tests must still pass. For fixes, the factory also removes each changed part in turn to see whether it was needed. When the Verifier sends a feature back, the Builder gets the reason and up to three extra turns. A later attempt continues from the best earlier build instead of starting over. After two failed attempts an item moves to **Needs you**, with the reason, and the next one starts. These checks lower the risk. They do not replace your review.
+
+### What the browser tests can do
+
+Tests use the app through its visible controls, with up to 40 steps each. They can fill forms, click, press Enter on buttons and links, go back, reload, and return to an address they visited earlier, such as a record they just created. That lets them check that saved work is still there after a reload.
+
+Controls that only appear on hover cannot be tested. File uploads, downloads and external services are not supported either. See [Scope](docs/configuration.md#scope).
 
 ## How items ship
 
@@ -94,7 +100,7 @@ Run these in the project directory.
 | `oc-factory dashboard` | Print the address of the floor as a local page. |
 | `oc-factory status` | Print the state as JSON. |
 | `oc-factory finish` | Ship everything that is waiting. |
-| `oc-factory replay` | Repeat the checks of the latest verified change without a model. |
+| `oc-factory replay` | Repeat the checks of the latest verified change without a model. For a feature, it also takes new screenshots of it in use and prints their folder. |
 | `oc-factory pause`, `resume`, `stop` | Control the run. |
 
 ## Update or uninstall
