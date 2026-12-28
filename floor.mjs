@@ -42,8 +42,13 @@ export function snapshot(dir,itemId,view){
   return {now:Date.now(),project:path.basename(dir),directory:dir,mode:s.mode,live:!!s.live,running,phase:s.phase,detail:s.detail,trouble:s.trouble,untested:s.untested,setup:s.setup,nextRun:s.nextRun,model:s.model,goal:s.focus,round:s.round,calls:s.calls,totalCalls:s.totalCalls,tests:s.bank||0,finishing:s.finishing,
     item:running||floor.item?floor.item:undefined,station:floor.station,since:floor.since,stations:floor.stations||{},rework:floor.rework||0,agents,
     seat:own.n,seats:{count:all.sessions.count,most:all.sessions.most,open:all.sessions.open.map(x=>{
-      const f=floors.get(x.n),on=team&&x.live
-      return {n:x.n,live:on,phase:x.phase,detail:x.detail,refused:x.refused,ending:x.ending,trouble:!!x.trouble,item:on&&f.item?{id:f.item.id,title:f.item.title}:undefined,station:on?f.station:undefined,since:on?f.since:undefined,agents:on?busy(f).map(([id])=>id):[]}
+      const f=floors.get(x.n),on=team&&x.live,work=on?busy(f):[]
+      // The browser check runs beside the agent that asked for it, so that agent comes first.
+      const [id,a]=work.find(([id])=>id!=='tester')||work[0]||[]
+      return {n:x.n,live:on,phase:x.phase,detail:x.detail,refused:x.refused,ending:x.ending,trouble:!!x.trouble,item:on&&f.item?{id:f.item.id,title:f.item.title}:undefined,station:on?f.station:undefined,since:on?f.since:undefined,agents:work.map(([id])=>id),
+        rework:on&&f.rework||0,kind:on?f.item?.kind:undefined,attempt:on?f.item?.attempt:undefined,held:all.mode==='paused'&&f.item?{id:f.item.id,title:f.item.title}:undefined,
+        problem:on?x.trouble?.text:undefined,agent:id?{id,text:a.text,since:a.since,step:a.step,steps:a.steps,live:live.get(a.session)}:undefined,
+        lines:on&&f.item?feed.filter(e=>(e.session||1)===x.n&&e.item===f.item.id&&e.kind!=='thought'&&!e.end).slice(-3).map(({at,who,text})=>({at,who,text})):[]}
     })},
     log:log.filter(e=>e.kind!=='thought').slice(-60).map(({at,who,text,end,item})=>({at,who,text,end,item})),
     backlog:by(['queued']).map(plan),ready:by(['ready','verified']).map(brief),needs:asking(b).map(brief),deciding:stuck(b).map(brief),aside:recent(['aside'],60),shipped:recent(['shipped'],60),passed:recent(['passed'],60),
