@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import {randomUUID} from 'node:crypto'
 import module from 'node:module'
-import {act} from './backlog.mjs'
+import {request} from './backlog.mjs'
 import {exported,shot,snapshot} from './floor.mjs'
 import {control,engine,home} from './state.mjs'
 
@@ -60,7 +60,7 @@ export async function dashboard(dir){
       const {action,id,visible,item,attempt,full,op,to,text,kind,...x}=JSON.parse(body)
       if(!['floor','backlog','stop','pause','resume','finish','retry','sessions'].includes(action))return done(400)
       last=Date.now()
-      if(action==='backlog')act(home(dir),{op,id:x.target??id,to,text,kind})
+      if(action==='backlog')request(dir,{op,id:x.target??id,to,text,kind,ids:x.ids})
       else if(action!=='floor')control(dir,{action,owner,viewer:true,count:x.count})
       const s=snapshot(dir,item,{attempt,full,seat:x.seat})
       if(action==='floor'&&canAcknowledge(s,id,visible)){

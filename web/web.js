@@ -29,6 +29,7 @@ const ui={row:box('row'),col:box('col'),box:box('col'),spacer:p=>el('div',p,styl
   text:(t,p={})=>{const n=el('div',p,{fontSize:px(p.size||13),fontWeight:{medium:500,semibold:600,bold:700}[p.weight]||400,letterSpacing:px(p.tracking),lineHeight:p.lineHeight?px(p.lineHeight):'1.35',fontVariantNumeric:p.tabular?'tabular-nums':undefined,...style(p),...(p.noWrap||p.truncate?{whiteSpace:'pre',overflow:p.truncate?'hidden':undefined,textOverflow:p.truncate?'ellipsis':undefined}:{}),...(p.maxLines?{display:'-webkit-box',webkitBoxOrient:'vertical',webkitLineClamp:String(p.maxLines),overflow:'hidden'}:{})},[t]);n.className='t'+(p.mono?' mono':'');return n},
   icon:(name,p={})=>{const n=el('div',p,{...style(p),width:px(p.size||16),height:px(p.size||16),lineHeight:0,flexShrink:0});n.innerHTML=icons.get(name)||'';if(!icons.has(name)){icons.set(name,'');fetch('/icons/'+name+'.svg').then(r=>r.text()).then(t=>{icons.set(name,t);draw()})}return n},
   button:p=>{const n=el('button',p,style(p),[p.text]);n.className='b '+(p.variant||'');n.disabled=!!p.disabled;n.press=p.onPress;return n},
+  checkbox:p=>{const n=el('button',p,style(p),p.checked?[ui.icon('sf-check',{size:13})]:[]);n.className='c';n.setAttribute('role','checkbox');n.setAttribute('aria-checked',String(p.checked));n.setAttribute('aria-label',p.label);n.disabled=!!p.disabled;n.press=()=>p.onChange({checked:!p.checked});return n},
   iconButton:p=>{const n=el('button',p,style(p),[ui.icon(p.icon,{size:15})]);n.className='i';n.setAttribute('aria-label',p.label);n.press=p.onPress;return n}}
 // Keep scroll position, focus and running animations between draws.
 function morph(a,b){
@@ -46,7 +47,7 @@ function morph(a,b){
   if(b.stick&&low)a.scrollTop=a.scrollHeight
 }
 const app=document.getElementById('app'),q=new URLSearchParams(location.search)
-let data,state={page:q.get('page')||'floor',tab:'backlog',agent:q.get('agent')||null,seat:Number(q.get('session'))||1,item:Number(q.get('item'))||null},current,busy
+let data,state={page:q.get('page')||'floor',tab:'backlog',agent:q.get('agent')||null,seat:Number(q.get('session'))||1,item:Number(q.get('item'))||null,picked:[]},current,busy
 const input=document.createElement('input');input.className='f';input.placeholder='Describe a feature, a bug or something to check';input.setAttribute('aria-label','New backlog item');input.onkeydown=e=>{if(e.key==='Enter')act('add')}
 const reply=document.createElement('input');reply.className='f';reply.placeholder='Or write your own answer';reply.setAttribute('aria-label','Your answer');reply.onkeydown=e=>{if(e.key==='Enter'&&state.item)act('answer',state.item)}
 const search=document.createElement('input');search.className='f';search.type='search';search.placeholder='Search what was done';search.setAttribute('aria-label','Search what was done');search.oninput=()=>{state.query=search.value;draw()}
@@ -62,7 +63,7 @@ function draw(){
 }
 async function act(name,x){
   try{
-    if(['tab','agent','seat','item','page','result','who','attempt','full'].includes(name)){
+    if(['tab','agent','seat','item','page','result','who','attempt','full','picked'].includes(name)){
       if(name==='item'&&x!==state.item)reply.value=''
       state[name]=x
       if(['item','page'].includes(name)){if(name==='page')state.item=null;state.attempt=state.full=undefined}
@@ -84,6 +85,7 @@ async function act(name,x){
     if(name==='add'){const text=input.value.trim();if(!text)return input.focus();await post('backlog',{op:'add',text,id:undefined});input.value='';state.tab='backlog'}
     else if(name==='answer'){const text=reply.value.trim();if(!text)return reply.focus();await post('backlog',{op:'answer',text,id:undefined,target:x});reply.value=''}
     else await post(name,x?.id!==undefined?{...x,id:undefined,target:x.id}:x)
+    if(x?.op==='parallel')state.picked=[]
     state.issue='';await refresh()
   }catch(e){state.issue=e.message;draw()}
 }

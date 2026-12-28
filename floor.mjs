@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {home,inspect,read} from './state.mjs'
-import {asking,load,stuck} from './backlog.mjs'
+import {asking,load,stuck,waits} from './backlog.mjs'
 import {seat} from './sessions.mjs'
 import {entries} from './feed.mjs'
 import {roster} from './activity.mjs'
@@ -35,6 +35,9 @@ export function snapshot(dir,itemId,view){
   }
   agents.factory={state:'idle',log:log.filter(e=>e.who==='Factory'||e.end).slice(-40).map(({at,text,kind,item})=>({at,text,kind,item}))}
   const by=x=>b.items.filter(i=>x.includes(i.status)),recent=(x,n)=>by(x).sort((p,q)=>(q.shipped||q.finished||0)-(p.shipped||p.finished||0)).slice(0,n).map(brief)
+  // Why an item does not start yet, as far as the running sessions are concerned.
+  const up=all.sessions.open.filter(x=>team&&x.live&&!x.ending).map(x=>x.n),refused=all.sessions.open.find(x=>x.refused)?.refused
+  const plan=i=>({...brief(i),together:i.together,waits:up.length?waits(root,b,i,up)||(i.together?refused||'Starts when a session is free':undefined):undefined})
   const chosen=itemId&&b.items.find(i=>i.id===Number(itemId))
   return {now:Date.now(),project:path.basename(dir),directory:dir,mode:s.mode,live:!!s.live,running,phase:s.phase,detail:s.detail,trouble:s.trouble,untested:s.untested,setup:s.setup,nextRun:s.nextRun,model:s.model,goal:s.focus,round:s.round,calls:s.calls,totalCalls:s.totalCalls,tests:s.bank||0,finishing:s.finishing,
     item:running||floor.item?floor.item:undefined,station:floor.station,since:floor.since,stations:floor.stations||{},rework:floor.rework||0,agents,
@@ -43,7 +46,7 @@ export function snapshot(dir,itemId,view){
       return {n:x.n,live:on,phase:x.phase,detail:x.detail,refused:x.refused,ending:x.ending,trouble:!!x.trouble,item:on&&f.item?{id:f.item.id,title:f.item.title}:undefined,station:on?f.station:undefined,since:on?f.since:undefined,agents:on?busy(f).map(([id])=>id):[]}
     })},
     log:log.filter(e=>e.kind!=='thought').slice(-60).map(({at,who,text,end,item})=>({at,who,text,end,item})),
-    backlog:by(['queued']).map(brief),ready:by(['ready','verified']).map(brief),needs:asking(b).map(brief),deciding:stuck(b).map(brief),aside:recent(['aside'],60),shipped:recent(['shipped'],60),passed:recent(['passed'],60),
+    backlog:by(['queued']).map(plan),ready:by(['ready','verified']).map(brief),needs:asking(b).map(brief),deciding:stuck(b).map(brief),aside:recent(['aside'],60),shipped:recent(['shipped'],60),passed:recent(['passed'],60),
     counts:{shipped:by(['shipped']).length,backlog:by(['queued']).length,needs:asking(b).length,aside:by(['aside']).length,ready:by(['ready']).length,passed:by(['passed']).length},
     delivery:s.delivery&&{branch:s.delivery.branch,target:s.delivery.target,waiting:all.sessions.open.find(x=>x.waiting)?.waiting},requireFocus:s.requireFocus,request:s.request,
     history:{limit,items:timeline(root,b.items)},

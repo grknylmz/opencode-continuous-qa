@@ -47,8 +47,11 @@ The **Software Factory** panel shows the production line, each agent with its ow
 
 The factory normally builds one item at a time. `/factory-sessions 2`, or **Parallel sessions** in the panel, lets several sessions work on the same goal, each on an item of its own. Select a session in the panel to see its agents. You can change the number at any time. A session that is no longer wanted finishes and ships its item first.
 
+To choose what is built at the same time, tick items under **Next up** in the panel or on the page and select **Build in parallel**. They go to the front of the backlog, and the number of sessions rises to match, up to 3. Further items follow as sessions become free. The number stays until you change it.
+
 - Each session has its own branch, worktree and app server. They share the backlog, the saved tests and the records.
-- Items that touch the same files, or that build on work another session has not shipped yet, wait. So a backlog about one file gains nothing.
+- Items that touch the same files, or that build on work another session has not shipped yet, wait. The item says what it waits for.
+- Items you chose together do not wait because of shared files. If their changes overlap, an agent combines them and all checks run again. If that fails, the later item is built again on top of the other. They still wait if one builds on the other, or if both are technical work.
 - Sessions ship one after another. Each merges the work of the others and repeats all checks before it ships.
 - A further session needs about 10 GB of free memory if the project runs on a development server, otherwise about 2 GB. Without that it waits and says so.
 - Expect less than double the speed and up to double the model use per hour with two sessions.

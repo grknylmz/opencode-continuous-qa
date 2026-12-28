@@ -10,7 +10,7 @@ import {targets,guard} from './metrics.mjs'
 import {caseKey,combine,laboratory,restore,signature} from './lab.mjs'
 
 const proposal='Return {"summary":"imperative commit title under 65 characters that names the user-visible change","cause":"why, for the commit message. State only what changed and why, nothing about testing","edits":[{"file":"relative path","find":"exact unique source substring","replace":"replacement"}]}. Only listed editable files. Only address your assigned lane. The sources are current. Ignore older problems in test titles if already resolved. Keep edits minimal. Never repeat identical find and replace. JSON escape newlines. No edits to tests, configuration or requirements. Return empty edits if unsupported. If the cause is in a file you cannot see, return {"need":["relative/path"]} with up to 6 listed paths instead.'
-const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. enter presses Enter on the element. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 40 steps, and never drop a criterion to save steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. The operation back takes nothing and uses the browser Back button. The operation reload takes nothing and loads the current page again. When an address contains an id you cannot know, use remember with a short name such as "request" as value while the page is open. Later goto or url with the value "{request}" uses that address. Prefer this over several back steps. When a text or an input value is worded by the program and you cannot derive it, for example generated content, a date or a number, never guess it. Use remember with the selector of that element and a short name such as "spec" while it shows, then later text, contains, value or fill with exactly "{spec}" as value, for example to assert that it is the same after a reload. Always also assert something you do know, because comparing alone does not show that the text is right. Waiting is built in. Assert the text a person sees, not a control that only shows on hover. An optional "viewport":"phone" on the test runs it at 390x844 pixels. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
+const schema='Each test is {"title":"...","steps":[{"op":"fill","selector":"#input","value":"3"},{"op":"click","selector":"#action"},{"op":"text","selector":"#result","value":"exact result"}]}. Use unique CSS selectors that stay unique when controls are added, because other items add some at the same time. Go by id, name or label, never by element type, position or number alone. Use fill to type into an input. Never use text on input elements. Operations fill/select (string value), click/check/uncheck/enter. enter presses Enter on the element. Assertions text or contains or value (string value), visible/hidden, enabled/disabled, checked/unchecked and fits. Require a positive assertion on the outcome. At most 40 steps, and never drop a criterion to save steps. Start each in fresh state. Two more operations take only a value, goto with a local path and url to assert part of the current address. The operation back takes nothing and uses the browser Back button. The operation reload takes nothing and loads the current page again. When an address contains an id you cannot know, use remember with a short name such as "request" as value while the page is open. Later goto or url with the value "{request}" uses that address. Prefer this over several back steps. When a text or an input value is worded by the program and you cannot derive it, for example generated content, a date or a number, never guess it. Use remember with the selector of that element and a short name such as "spec" while it shows, then later text, contains, value or fill with exactly "{spec}" as value, for example to assert that it is the same after a reload. Always also assert something you do know, because comparing alone does not show that the text is right. Waiting is built in. Assert the text a person sees, not a control that only shows on hover. An optional "viewport":"phone" on the test runs it at 390x844 pixels. An optional "route":"/path" on the test sets its start page. When a control has no stable attribute, append :text("visible text or accessible label") to a CSS selector, e.g. button:text("Save"). Write {unique} inside values to create distinct records, and repeat {unique} where that text is expected.'
 const recalling=' A value such as {spec} is the text or address that the remember step of that name stored earlier in the same run. In the result, remembered shows that text.'
 const lanes={
   builder:'Repair the documented, reproduced failure. Check every later assertion too. The run stops at the first discrepancy. Supply the entire fix for this one behavior against the original source even on retry. Preserve the passing control.',
@@ -451,15 +451,42 @@ export function trimBank(tests,max){
   return out
 }
 export async function recheck(lab,src,tests,label){
-  const errors=[]
+  const errors=[],pages=[]
   const once=async(t,i)=>{
     try{await lab.verify(src,[t],label+'-'+i);errors[i]=undefined}
-    catch(e){if(e.provider||/readiness|Cancelled/.test(e.message))throw e;errors[i]=e.message}
+    catch(e){if(e.provider||/readiness|Cancelled/.test(e.message))throw e;errors[i]=e.message;pages[i]=e.page}
   }
   await spread(tests,lab.parallel||1,once)
   // Only a test that also fails alone has really failed.
   for(const [i,t] of tests.entries())if(errors[i])await once(t,i)
-  return {kept:tests.filter((t,i)=>!errors[i]),failed:tests.flatMap((test,i)=>errors[i]?[{test,error:errors[i]}]:[])}
+  return {kept:tests.filter((t,i)=>!errors[i]),failed:tests.flatMap((test,i)=>errors[i]?[{test,error:errors[i],page:pages[i]}]:[])}
+}
+// A selector that was unique can match two controls once another change is there.
+// Only that selector may change, never what the test does or expects.
+export function narrowed(test,steps,selector){
+  if(!Array.isArray(steps)||steps.length!==test.steps.length)return
+  const next=test.steps.map((s,i)=>s.selector===selector&&typeof steps[i]?.selector==='string'?{...s,selector:steps[i].selector}:s)
+  return next.some((s,i)=>s.selector!==test.steps[i].selector)?{...test,steps:next}:undefined
+}
+export async function narrow({ask,lab,src,found}){
+  const kept=[...found.kept],failed=[]
+  for(let x of found.failed){
+    const old=x.test
+    for(let i=0;i<3&&x;i++){
+      const selector=/Ambiguous selector ([\s\S]+)$/.exec(x.error)?.[1]
+      if(!selector||!x.test.steps)break
+      const reply=await ask('designer','Return {"steps":[...]} with every step of this test in the same order. Another change added controls to the page, so one selector now matches several elements. Replace only that selector, in each step that uses it, by one that matches exactly the element the test meant when it was written. Its title, the other steps and the files tell which one that is. Go by id, name or label. Operations and values stay as they are.',{test:x.test,ambiguous:selector,page:x.page,files:found.sources})
+      const test=narrowed(x.test,reply.steps,selector)
+      if(!test)break
+      const again=await recheck(lab,src,[test],'narrowed')
+      x=again.failed[0]
+      if(!x){kept.push(test);found.changed=[...(found.changed||[]),{from:old,to:test}]}
+    }
+    if(x)failed.push(x)
+  }
+  // The order of the saved tests stays.
+  const at=t=>found.order.indexOf(found.changed?.find(c=>c.to===t)?.from||t)
+  return {...found,kept:kept.sort((a,b)=>at(a)-at(b)),failed}
 }
 // New project code can change behavior on purpose. Investigate, do not block forever.
 export function retire(team,kept,failed){

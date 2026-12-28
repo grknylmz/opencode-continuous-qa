@@ -7,7 +7,7 @@ export default plugin.defineWindow(ctx => {
   const system = ctx.GetService("System"), browser = ctx.GetService("Browser")
   const owner = system.RandomId(), changed = ctx.CreateSignal(), input = ctx.CreateEditor(""), reply = ctx.CreateEditor(""), search = ctx.CreateEditor("")
   const pictures: Record<string, ImageId | null> = {}
-  const fresh = () => ({ page: "floor", tab: "backlog", agent: null, seat: 1, item: null, issue: "" })
+  const fresh = () => ({ page: "floor", tab: "backlog", agent: null, seat: 1, item: null, picked: [], issue: "" })
   let state: any = fresh(), data: any = null, dir = "", skew = 0, busy = false, opened = 0
   let request = "", tab: BrowserTab | null = null
   async function send(directory: string, action: string, extra: any = {}) {
@@ -37,7 +37,7 @@ export default plugin.defineWindow(ctx => {
   async function act(name: string, x?: any) {
     const at = where()
     if (!at) return
-    if (["tab", "agent", "seat", "item", "page", "result", "who", "attempt", "full"].includes(name)) {
+    if (["tab", "agent", "seat", "item", "page", "result", "who", "attempt", "full", "picked"].includes(name)) {
       if (name === "item" && x !== state.item) reply.SetText("")
       state = { ...state, [name]: x, ...(name === "page" ? { item: null } : name === "seat" ? { agent: null } : {}), ...(name === "item" || name === "page" ? { attempt: undefined, full: undefined, saved: "" } : name === "attempt" ? { full: undefined } : {}) }
       changed.Fire()
@@ -56,6 +56,7 @@ export default plugin.defineWindow(ctx => {
         await send(at.directory, "backlog", { op: "answer", id: x, text }); reply.SetText("")
       } else if (name === "export") state.saved = (await send(at.directory, "export", { id: x })).file
       else await send(at.directory, name, x || {})
+      if (x?.op === "parallel") state.picked = []
       state = { ...state, issue: "", sticky: false }
     } catch (e) { state = { ...state, issue: String(e).replace(/^Error: /, "").slice(0, 240), sticky: true } }
     void refresh()

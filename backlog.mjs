@@ -1,6 +1,6 @@
 import fs from 'node:fs'
-import {read,save} from './state.mjs'
-import {locked,owner,working} from './sessions.mjs'
+import {control,home,read,save} from './state.mjs'
+import {count,locked,most,owner,working} from './sessions.mjs'
 
 // The backlog is shared by the running factory, the commands and the panel.
 // Every change goes through a short lock, so none of them overwrites another.
@@ -85,7 +85,7 @@ export function act(root,{op,id,to,text,kind}){
       const detail=String(text||'').trim()
       if(!detail)throw Error('Describe the backlog item')
       fs.rmSync(past(root,item.id),{force:true})
-      return Object.assign(item,{journey:undefined,unseen:undefined,instructions:undefined,answers:undefined,notes:undefined,decisions:0,tried:0,attempts:0,detail:detail.slice(0,4000),title:title(detail),criteria:[],files:[],source:'you',lane:undefined,...(kinds.includes(kind)?{kind}:{})})
+      return Object.assign(item,{journey:undefined,unseen:undefined,instructions:undefined,answers:undefined,notes:undefined,decisions:0,tried:0,attempts:0,detail:detail.slice(0,4000),title:title(detail),criteria:[],files:[],source:'you',lane:undefined,together:undefined,...(kinds.includes(kind)?{kind}:{})})
     }
     if(op==='move'){
       const list=queued(b).filter(i=>i!==item);list.splice(Math.max(0,Math.min(list.length,Number(to)||0)),0,item)
@@ -95,17 +95,44 @@ export function act(root,{op,id,to,text,kind}){
     throw Error('Unknown backlog action')
   })
 }
-// Why a session cannot start an item now. Two sessions never change the same
-// file at the same time, and measured technical work reaches across files. What
-// another session built but did not ship is missing here, so work on top of it
-// is left to that session.
-export function clash(root,b,item,session=1){
-  const same=o=>!!(item.lane&&o.lane)||(o.files||[]).some(f=>(item.files||[]).includes(f))||item.after===o.id
-  const near=b.items.filter(o=>o!==item&&same(o)),held=near.filter(o=>['ready','verified'].includes(o.status))
-  if(near.some(o=>o.id===item.after&&o.status==='queued'))return true
-  if(near.some(o=>o.status==='active'&&owner(o)!==session&&working(root,owner(o))))return true
-  const mine=held.some(o=>owner(o)===session)
-  return held.some(o=>owner(o)!==session&&working(root,owner(o))&&(!mine||owner(o)<session))
+// A person chose these items to be built at the same time. They go first, and
+// the number of sessions rises to match. It never falls here.
+export function parallel(dir,ids){
+  const root=home(dir),chosen=[...new Set((Array.isArray(ids)?ids:[]).map(Number))]
+  if(chosen.length<2)throw Error('Select at least two items')
+  // One of them can have started a moment ago. It belongs to the choice too.
+  const pick=b=>chosen.map(id=>{const i=find(b,id);if(!['queued','active'].includes(i.status))throw Error('#'+id+' is no longer waiting. Select the items again');return i})
+  pick(load(root))
+  control(dir,{action:'sessions',count:Math.max(count(read(root+'/profile.json')),Math.min(most,chosen.length))})
+  return change(root,b=>{
+    const items=pick(b)
+    for(const i of items)i.together=true
+    const first=b.items.filter(i=>items.includes(i)&&i.status==='queued')
+    for(const i of first.reverse())toFront(b,i)
+    return items
+  })
+}
+// The backlog actions of the panel and the page.
+export const request=(dir,x)=>x.op==='parallel'?parallel(dir,x.ids):act(home(dir),x)
+// The item that keeps a session from starting this one now. Two sessions do not
+// change the same file at the same time, unless a person chose both items to be
+// built together. Measured technical work reaches across files. What another
+// session built but did not ship is missing here, so work on top of it is left
+// to that session.
+function blocker(root,b,item,session=1){
+  const why=o=>item.after===o.id?'after':item.lane&&o.lane?'lane':!(item.together&&o.together)&&(o.files||[]).some(f=>(item.files||[]).includes(f))?'files':undefined
+  const near=b.items.filter(o=>o!==item&&why(o)),held=near.filter(o=>['ready','verified'].includes(o.status))
+  const elsewhere=o=>owner(o)!==session&&working(root,owner(o)),mine=held.some(o=>owner(o)===session)
+  const o=near.find(o=>o.id===item.after&&o.status==='queued')||near.find(o=>o.status==='active'&&elsewhere(o))||held.find(o=>elsewhere(o)&&(!mine||owner(o)<session))
+  return o&&{id:o.id,status:o.status,why:why(o)}
+}
+export const clash=(root,b,item,session=1)=>!!blocker(root,b,item,session)
+// What a person reads next to an item that none of the running sessions can start.
+export function waits(root,b,item,sessions){
+  const found=sessions.map(n=>blocker(root,b,item,n))
+  if(!found.length||found.includes(undefined))return
+  const {id,status,why}=found[0]
+  return (status==='ready'?'Waits until you ship #'+id:status==='verified'?'Waits until #'+id+' is shipped':'Waits for #'+id)+', '+{after:'which it builds on',lane:'also technical work',files:'same files'}[why]
 }
 export const claimable=(root,b,session=1)=>queued(b).some(i=>!clash(root,b,i,session))
 // One item at a time for each session. An interrupted item is picked up again

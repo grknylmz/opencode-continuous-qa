@@ -83,16 +83,16 @@ export function openDelivery({root,dir,profile,session=1}){
     for(const b of list){out+=text.slice(at,b.start)+choose(b);at=b.end}
     return out+text.slice(at)
   }
-  // Brings the target branch into the fix branch. `check` must pass before it is kept.
-  async function sync({ask,note,check}){
+  // Brings the target branch into the fix branch. `check` must pass before it is
+  // kept. Without a way to combine both, `replan` hears which commits are lost.
+  async function sync({ask,note,check,replan}){
     if(!behind())return {changed:false}
     const s=store(),original=tip('refs/heads/'+s.branch),goal=tip('refs/heads/'+s.target)
     if(!pending()){git(tree,['reset','--hard','--quiet',goal]);return {changed:true,conflicts:[],dropped:[]}}
     const log=line(dir,'log','--format=%s%n%b','--no-merges','refs/heads/'+s.target+'..refs/heads/'+s.branch).slice(0,8000)
     let feedback,dropped=[]
-    for(let attempt=0;attempt<4;attempt++){
+    for(let attempt=0;attempt<3;attempt++){
       git(tree,['merge','--abort'],{ok:[0,1,128]});git(tree,['reset','--hard','--quiet',original])
-      const last=attempt===3
       const merged=git(tree,['merge','--no-commit','--no-ff',goal],{ok:[0,1]})
       const files=[...new Set(git(tree,['ls-files','-u','-z']).out.split('\0').filter(Boolean).map(x=>x.slice(x.indexOf('\t')+1)))]
       if(merged.code&&!files.length)throw Error('Could not merge '+s.target+' into '+s.branch)
@@ -103,13 +103,7 @@ export function openDelivery({root,dir,profile,session=1}){
           if(!exists(3)){dropped.push(f);git(tree,['rm','--quiet','--force','--',f]);continue}
           const text=exists(2)&&fs.existsSync(at)?fs.readFileSync(at,'utf8'):''
           const list=blocks(text)
-          if(!list.length||text.includes('\0')||last){
-            dropped.push(f)
-            if(list.length&&!text.includes('\0'))fs.writeFileSync(at,fill(text,list,b=>b.current))
-            else git(tree,['checkout','--theirs','--',f])
-            git(tree,['add','--',f]);continue
-          }
-          if(!shareable(f,text)){dropped.push(f);git(tree,['checkout','--theirs','--',f]);git(tree,['add','--',f]);continue}
+          if(!list.length||text.includes('\0')||!shareable(f,text)){dropped.push(f);git(tree,['checkout','--theirs','--',f]);git(tree,['add','--',f]);continue}
           note('Resolving conflict',f+' · '+list.length+(list.length>1?' overlaps':' overlap'))
           const reply=await ask('builder','Two correct changes overlap in one file. Return {"blocks":[{"id":0,"text":"complete replacement for that block"}],"reason":"..."} with one entry per block. "current" is the newest project code and must keep its behavior. "fix" contains a verified repair described in verifiedFixes. Combine both intentions. Text replaces the block between before and after exactly, so do not repeat those lines. No conflict markers.',{file:f,verifiedFixes:log,blocks:list.map(({id,fix,original,current,before,after})=>({id,fix,original,current,before,after})),feedback})
           const by=new Map((Array.isArray(reply.blocks)?reply.blocks:[]).map(b=>[b.id,b.text]))
@@ -118,16 +112,44 @@ export function openDelivery({root,dir,profile,session=1}){
           if(/^(<{7}|\|{7}|>{7}) /m.test(result))throw Error('Conflict markers remain in '+f)
           fs.writeFileSync(at,result);git(tree,['add','--',f])
         }
-        const failed=await check(tree,{conflicts:files,dropped,last})
+        await check(tree,{conflicts:files,dropped})
         git(tree,['commit','--quiet','--no-verify','--author','Software Factory <software-factory@localhost>','-m','Merge '+s.target+' into '+s.branch+(files.length?'\n\nResolved overlapping changes in '+files.join(', '):'')])
-        return {changed:true,conflicts:files,dropped,failed}
+        return {changed:true,conflicts:files,dropped}
       }catch(e){
         git(tree,['merge','--abort'],{ok:[0,1,128]});git(tree,['reset','--hard','--quiet',original])
-        if(/^Cancelled|Provider unavailable/.test(e.message)||last)throw e
+        // Without a model nothing is known about the changes, so they stay as they are.
+        if(e.provider||/^Cancelled|Provider unavailable/.test(e.message))throw e
         feedback=e.message.slice(0,1500)
         note('Revising','Merge check failed. Trying another resolution · '+feedback.slice(0,200))
       }
     }
+    return replay(goal,original,{note,check,replan})
+  }
+  // The newest project code wins. Each commit goes on top of it as a whole or not
+  // at all, so nothing half finished stays behind. The branch moves at the end.
+  async function replay(goal,original,{note,check,replan}){
+    const s=store(),all=line(dir,'rev-list','--reverse','--topo-order','--no-merges','--cherry-pick','--right-only',goal+'...'+original).split('\n').filter(Boolean)
+    const to=commit=>{git(tree,['reset','--hard','--quiet']);git(tree,['switch','--quiet','--detach',commit])}
+    let lost=[],moved={}
+    note('Resolving conflict','The changes could not be combined. Keeping those that fit the newest code')
+    try{
+      to(goal)
+      for(const c of all){
+        if(git(tree,['cherry-pick','--no-commit',c],{ok:[0,1]}).code){lost.push(c);git(tree,['reset','--hard','--quiet']);continue}
+        if(git(tree,['diff','--cached','--quiet'],{ok:[0,1]}).code)git(tree,['commit','--quiet','--no-verify','-C',c])
+        moved[c]=line(tree,'rev-parse','HEAD')
+      }
+      const kept=line(tree,'rev-parse','HEAD'),onGoal=async fn=>{to(goal);try{return await fn()}finally{to(kept)}}
+      if(kept!==goal)try{await check(tree,{conflicts:[],dropped:[],last:{lost,onGoal}})}
+      catch(e){
+        if(e.provider||/^Cancelled|Provider unavailable/.test(e.message))throw e
+        note('Revising','The remaining changes do not work without the others. '+e.message.slice(0,200))
+        lost=all;moved={};to(goal)
+      }
+      replan?.(lost,moved)
+      git(tree,['switch','--quiet','-C',s.branch])
+      return {changed:true,conflicts:[],dropped:[],lost,moved}
+    }catch(e){git(tree,['reset','--hard','--quiet']);git(tree,['switch','--quiet','-C',s.branch,original]);throw e}
   }
   // Moves the target branch forward to the checked commit. Never rewrites it.
   function finish(checked){

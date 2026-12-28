@@ -172,12 +172,22 @@ export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => v
   const tabs: Any[] = [["backlog", "Next up", [...(d.deciding || []), ...d.backlog]], ["ready", "To approve", d.ready], ["needs", "Needs you", asks], ["shipped", "Shipped", d.shipped], ["passed", "No change needed", d.passed], ["aside", "Set aside", d.aside || []]].filter((x: Any) => x[0] === "backlog" || x[2].length)
   const tab = tabs.find((x) => x[0] === s.tab) || tabs[0], list: Any[] = tab[2]
   const total: Any = { shipped: d.counts.shipped, passed: d.counts.passed, needs: d.counts.needs, aside: d.counts.aside }
+  // Items to build at the same time. One that has just started stays chosen.
+  const choose = (team || paused) && seats.most > 1 && d.backlog.length > 1, begun = seats.open.filter((x: Any) => x.item).map((x: Any) => x.item.id)
+  const picked: number[] = choose ? (s.picked || []).filter((id: number) => begun.includes(id) || d.backlog.some((i: Any) => i.id === id)) : []
+  const rise = Math.min(seats.most, picked.length)
+  const selection = tab[0] === "backlog" && picked.length > 0 && ui.row({ key: "selection", gap: 10, align: "center", wrap: true, w: "full", radius: 12, fill: "surface-2", px: 12, py: 9 }, [
+    ui.col({ gap: 2, grow: 1, minW: 160 }, [ui.text(picked.length + " selected", { size: 14, weight: "semibold", color: "text-strong" }), quiet(picked.length < 2 ? "Select another item to build them at the same time." : [rise > seats.count ? "Raises parallel sessions to " + rise + "." : "", picked.length > seats.most ? seats.most + " at a time, the others follow." : "", "They start as soon as sessions are free."].filter(Boolean).join(" "), { wrap: true, lineHeight: 19 })]),
+    press("Clear", "picked", { data: [], variant: "ghost" }),
+    press("Build " + (picked.length > 1 ? picked.length + " " : "") + "in parallel", "backlog", { id: "parallel", data: { op: "parallel", ids: picked }, variant: "primary", disabled: picked.length < 2 }),
+  ])
   const entry = (i: Any, n: number) => {
-    const about = [kinds[i.kind] || i.kind, i.untested ? "not tested" : "", i.source === "you" ? "added by you" : "", tab[0] === "shipped" ? ago(now, i.shipped || i.finished) : ""].filter(Boolean).join("  ·  ")
+    const about = [i.waits, kinds[i.kind] || i.kind, i.untested ? "not tested" : "", i.source === "you" ? "added by you" : "", tab[0] === "shipped" ? ago(now, i.shipped || i.finished) : ""].filter(Boolean).join("  ·  ")
     return ui.row({ key: "i-" + i.id, gap: 12, align: "center", w: "full", px: 12, py: 11, radius: 12, hover: "surface-hover", hoverGroup: true, onPress: () => act("item", i.id) }, [
+      choose && i.status === "queued" && ui.checkbox({ key: "c" + i.id, text: "", label: "Select " + i.title, help: "Select to build in parallel", surface: "layer-1", shrink: false, checked: picked.includes(i.id), onChange: () => act("picked", picked.includes(i.id) ? picked.filter((id) => id !== i.id) : [...picked, i.id]) }),
       ui.col({ gap: 3, grow: 1, minW: 0 }, [
         ui.text(i.title, { size: 14, weight: "medium", color: "text-strong", ...(narrow ? { wrap: true, maxLines: 2 } : { truncate: true }) }),
-        quiet(i.question ? i.question.text : i.status === "blocked" ? "The Planner decides how to go on" : i.status === "aside" && i.reason ? i.reason : about, { truncate: true }),
+        quiet(i.question ? i.question.text : i.status === "blocked" ? "The Planner decides how to go on" : i.status === "aside" && i.reason ? i.reason : about, { truncate: true, help: i.waits }),
       ]),
       i.status === "queued" && n > 0 && ui.iconButton({ key: "u" + i.id, icon: "sf-up", size: "small", label: "Do next", help: "Do next", onPress: () => act("backlog", { op: "move", id: i.id, to: 0 }) }),
       i.status === "queued" && ui.iconButton({ key: "x" + i.id, icon: "sf-x", size: "small", label: "Remove", help: "Remove", onPress: () => act("backlog", { op: "remove", id: i.id }) }),
@@ -188,6 +198,7 @@ export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => v
   const work = ui.col({ key: "work", gap: 10, w: "full", radius: 18, fill: "surface-1", border: "border-weak", pad: narrow ? 6 : 10 }, [
     ui.row({ gap: narrow ? 2 : 4, wrap: true, w: "full", align: "center" }, tabs.map(([id, label, items]) => chip("tab-" + id, label, tab[0] === id, () => act("tab", id), total[id] ?? items.length))),
     tab[0] === "backlog" && s.field ? ui.row({ gap: 8, align: "center", w: "full", px: narrow ? 6 : 12 }, [ui.box({ grow: 1, minW: 0 }, [s.field()]), press("Add", "add")]) : null,
+    selection,
     list.length ? ui.col({ gap: 0, w: "full", maxH: 460, scrollY: true }, list.map(entry)) : ui.box({ px: 12, py: 8 }, [quiet("Nothing planned." + (on ? " The Scout looks for work that fits the goal." : ""), { wrap: true })]),
   ])
 

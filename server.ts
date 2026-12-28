@@ -7,7 +7,7 @@ import {attach,due,watchCommand} from './feed.mjs'
 import {control,engine,home,inspect,pulseAll,read} from './state.mjs'
 import {createPicks,describeTeam,modelRef,parseModel,startTeam} from './team.mjs'
 import {dashboard} from './dashboard.mjs'
-import {act,add} from './backlog.mjs'
+import {add,request} from './backlog.mjs'
 import {exported,live,shot,snapshot,watched} from './floor.mjs'
 const payload={type:'object',properties:{data:{type:'string'}},required:['data'],additionalProperties:false} as const
 const rpc=Rpc.define({id:'software-factory',methods:{control:{input:payload,output:payload,errors:{}}},events:{}})
@@ -155,7 +155,7 @@ export default Plugin.define({
           floorSeen=Date.now()
           return {data:JSON.stringify({...snapshot(dir,input.item,input),show:show&&Date.now()-show.at<20000?show:undefined})}
         }
-        if(input.action==='backlog'){act(home(dir),input);return {data:JSON.stringify(snapshot(dir,input.item,input))}}
+        if(input.action==='backlog'){request(dir,input);return {data:JSON.stringify(snapshot(dir,input.item,input))}}
         if(input.action==='shot')return {data:JSON.stringify({png:shot(dir,input.id,input.attempt,input.name).toString('base64')})}
         if(input.action==='export'){
           const {name,html}=exported(dir,input.id),base=os.homedir()+'/Downloads/'+name.slice(0,-5)

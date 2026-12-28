@@ -1,11 +1,11 @@
 import {event} from './recovery.mjs'
 import {createFeed,fromNote,fromReply,outcome} from './feed.mjs'
 import {createActivity} from './activity.mjs'
-import {change,claimable,load} from './backlog.mjs'
+import {change,claimable,load,toFront} from './backlog.mjs'
 import {claim,count,locked,needed,owner,seat,seats,turn} from './sessions.mjs'
 import {share} from './bank.mjs'
 import {createRecorder} from './record.mjs'
-import {engineer,recheck,retire} from './engineering.mjs'
+import {engineer,narrow,recheck,retire} from './engineering.mjs'
 import {openDelivery,supported} from './delivery.mjs'
 import {openMirror} from './mirror.mjs'
 import {arrange,isWeb,merge} from './setup.mjs'
@@ -238,37 +238,56 @@ async function deliver(delivery,env,mirror){
     let [{kept,failed},suite]=await together(()=>recheck(lab,merged,tests,'merged'),()=>existing(merged))
     // A failure beside the browser tests counts only if it repeats alone.
     if(suite.status==='failed'&&kept.length+failed.length)suite=await existing(merged)
-    return {files,kept,failed,suite}
+    return {files,kept,failed,suite,lab,merged,order:tests}
   }
   const broken=({failed,suite})=>[...failed.map(x=>x.test.title+': '+x.error.slice(0,500)),...(suite.status==='failed'?['Project tests failed. '+suite.diagnostic]:[])].join('\n')
+  // Tests of work that is built again fail until it is.
+  const without=lost=>{const gone=new Set(committed().filter(i=>lost.includes(i.commit)).map(i=>i.test));merged.tests=(merged.tests||[]).filter(t=>!gone.has(t.title));merged.testHash=hash(JSON.stringify(merged.tests))}
+  const replan=(lost,moved)=>{
+    if(!Object.keys(moved).length)merged=shared(team())
+    without(lost)
+    const again=change(root,b=>{
+      const mine=held(b),again=mine.filter(i=>lost.includes(i.commit))
+      for(const i of mine)if(moved[i.commit])i.commit=moved[i.commit]
+      for(const i of [...again].reverse())toFront(b,Object.assign(i,{status:'queued',starts:0,together:undefined,untested:undefined,commit:undefined,branch:undefined,finished:undefined,reason:'It could not be combined with newer work, so it is built again on top of that'}))
+      return again
+    })
+    for(const i of again)tell('Shipper','#'+i.id+' is built again, because it could not be combined with newer work',{item:i.id})
+  }
   const check=async(tree,{conflicts,last})=>{
     // The merged code holds the work of other sessions, so their tests count too.
     // They are kept only if the merge is.
     merged=shared(team())
     note('Checking','Merged result · '+(merged.tests||[]).length+' saved checks'+(profile.test?' and the project tests':''))
-    const found=await inspectTree(merged.tests),problem=broken(found)
+    if(last)without(last.lost)
+    let found=await inspectTree(merged.tests)
+    if(!last&&found.failed.some(x=>/Ambiguous selector/.test(x.error)))found=await narrow({ask,lab:found.lab,src:found.merged,found:{...found,sources:Object.fromEntries(conflicts.filter(f=>fs.existsSync(tree+'/'+f)).map(f=>[f,fs.readFileSync(tree+'/'+f,'utf8').slice(0,30000)]))}})
+    const problem=broken(found)
     if(problem&&!last)throw Error(problem)
+    // What fails on the newest project code alone is not the fault of these changes.
+    if(problem&&!await last.onGoal(async()=>{const was=await inspectTree(found.failed.map(x=>x.test));return !was.kept.length&&(found.suite.status!=='failed'||was.suite.status==='failed')}))throw Error(problem)
+    if(found.changed)Object.assign(merged,{tests:found.kept,testHash:hash(JSON.stringify(found.kept))})
     if(!last&&conflicts.length){
-      const review=await ask('verifier','Return {"accept":true,"reason":"..."}. An agent combined overlapping changes. Accept only if the newest project behavior and every verified repair are both preserved.',{files:Object.fromEntries(conflicts.filter(f=>fs.existsSync(tree+'/'+f)).map(f=>[f,fs.readFileSync(tree+'/'+f,'utf8').slice(0,60000)])),checks:found.kept.map(t=>t.title)})
+      const review=await ask('verifier','Return {"accept":true,"reason":"..."}. An agent combined overlapping changes. Accept only if the newest project behavior and every verified repair are both preserved.',{files:Object.fromEntries(conflicts.filter(f=>fs.existsSync(tree+'/'+f)).map(f=>[f,fs.readFileSync(tree+'/'+f,'utf8').slice(0,60000)])),checks:found.kept.map(t=>t.title),...(found.changed?{selectorsOfTestsNarrowed:found.changed}:{})})
       if(review.accept!==true)throw Error(String(review.reason))
     }
     if(found.failed.length)retire(merged,found.kept,found.failed)
     merged.suite=found.suite
-    return found.failed.map(x=>x.test.title)
   }
   const sync=async()=>{
     const hadWork=delivery.pending()>0
     merged=undefined
-    const r=await delivery.sync({ask,note,check})
-    if(r.changed)settle(hadWork?{...merged,run:undefined,checked:print(shot(delivery.tree,null))}:{})
+    const r=await delivery.sync({ask,note,check,replan})
+    // Nothing was checked if no change is left.
+    if(r.changed)settle(hadWork?{...merged,run:undefined,checked:r.lost&&!Object.keys(r.moved).length?undefined:print(shot(delivery.tree,null))}:{})
     if(r.conflicts?.length)event(root,'conflicts-resolved',{files:r.conflicts})
     return r
   }
   const asked=fs.statSync(desk+'/finish.json',{throwIfNoEntry:false})?.mtimeMs
-  const committed=load(root).items.filter(i=>['ready','verified'].includes(i.status)&&owner(i)===session)
+  const held=b=>b.items.filter(i=>['ready','verified'].includes(i.status)&&owner(i)===session),committed=()=>held(load(root)),forApproval=()=>committed().filter(i=>i.status==='ready')
   // Fixes ship by themselves. A feature waits until a person approves it.
   // Without Git nobody can undo a change, so a plain folder always waits.
-  const waiting=!!mirror||committed.some(i=>i.status==='ready')
+  const waiting=!!mirror||forApproval().length>0
   // One session merges and ships at a time, so nothing moves under its checks.
   // Work that has to wait for a person anyway does not queue for that.
   const turnOver=delivery.pending()?claim(root,'ship',session)||(waiting&&!asked?undefined:await turn(root,'ship',session,env.current,()=>note('Finishing','Waiting until another session has shipped'))):()=>{}
@@ -304,7 +323,7 @@ async function deliver(delivery,env,mirror){
       else note(phase,detail+' '+result.waiting)
       break
     }
-  }else if(pending&&waiting&&committed.some(i=>i.status==='ready'))tell('Shipper',committed.filter(i=>i.status==='ready').map(i=>'#'+i.id+' '+i.title).join(', ')+' '+(committed.length>1?'and the work after it wait':'waits')+' for your Ship')
+  }else if(pending&&waiting&&forApproval().length)tell('Shipper',forApproval().map(i=>'#'+i.id+' '+i.title).join(', ')+' '+(committed().length>1?'and the work after it wait':'waits')+' for your Ship')
   else if(asked&&!pending)fs.rmSync(desk+'/finish.json',{force:true})
   }finally{turnOver()}
   if(!['Merged','Blocked',phase].includes(state.phase))note(phase,detail)

@@ -93,7 +93,7 @@ For a library with no generated CLI cases, omit `command`. To measure performanc
 | `modelSeconds` | 900 | Time limit for one model call. |
 | `requireFocus` | false | Set to true to require a visible dashboard for all team replays. A completed Desktop replay can otherwise be checked in the background. |
 | `parallel` | 4 | How many saved tests run side by side, from 1 to 8. Each has its own browser session. A test that fails in company runs again alone before it counts. Set to 1 if tests of the project disturb each other. |
-| `sessions` | 1 | How many sessions build at the same time, from 1 to 3. Set by `/factory-sessions` and the panel. Needs a Git project with delivery switched on. |
+| `sessions` | 1 | How many sessions build at the same time, from 1 to 3. Set by `/factory-sessions` and the panel, and raised by **Build in parallel**. Needs a Git project with delivery switched on. |
 | `sessionMemoryGB` | 10 or 2 | Free memory a further session needs before it starts. 10 if the development server is reused between rounds, otherwise 2. |
 | `keepRuns` | 12 | Recent run directories to retain for each session, plus the active verified team patch. |
 

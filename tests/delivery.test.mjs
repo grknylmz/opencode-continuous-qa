@@ -52,12 +52,22 @@ test('an agent combines a real conflict, and a failed check asks again with the 
   assert.equal(d.finish(d.head()).merged,true)
   assert.equal(fs.readFileSync(dir+'/app.js','utf8'),body('2 + tax','new'));assert.equal(git('status','--porcelain'),'')
 })
-test('an unresolvable conflict keeps the newest project code and still finishes',async t=>{
+test('without a way to combine them, each commit goes on top of the newest code or is lost as a whole',async t=>{
   const {d,fix,change,note}=repo(t)
-  d.prepare();fix('app.js',body(2,'old'));fix('other.js','2\n');change('app.js',body(9,'old'))
-  const r=await d.sync({ask:async()=>({blocks:[]}),note,check:async(tree,{last})=>last?['price test']:undefined})
-  assert.deepEqual(r.dropped,['app.js']);assert.deepEqual(r.failed,['price test'])
+  d.prepare();const price=fix('app.js',body(2,'old')),other=fix('other.js','2\n');change('app.js',body(9,'old'))
+  const told=[],before=d.head()
+  // A model that is away says nothing about the changes, so all of them stay.
+  await assert.rejects(d.sync({ask:async()=>{throw Object.assign(Error('no credit'),{provider:true})},note,check:fail}),/no credit/);assert.equal(d.head(),before)
+  const r=await d.sync({ask:async()=>({blocks:[]}),note,check:async(tree,{last})=>{assert.deepEqual(last.lost,[price]);assert.equal(await last.onGoal(async()=>fs.readFileSync(tree+'/other.js','utf8')),'1\n')},replan:(...x)=>told.push(...x)})
+  assert.deepEqual(told,[[price],{[other]:d.head()}]);assert.deepEqual(r.lost,[price]);assert.equal(d.pending(),1)
   assert.equal(fs.readFileSync(d.tree+'/app.js','utf8'),body(9,'old'));assert.equal(fs.readFileSync(d.tree+'/other.js','utf8'),'2\n')
+})
+test('changes that do not work without a lost one are lost too',async t=>{
+  const {git,d,fix,change,note}=repo(t)
+  d.prepare();const one=fix('app.js',body(2,'old')),two=fix('other.js','2\n');change('app.js',body(9,'old'))
+  const r=await d.sync({ask:async()=>({blocks:[]}),note,check:async()=>{throw Error('broken')}})
+  assert.deepEqual(r.lost,[one,two]);assert.equal(d.pending(),0);assert.equal(d.head(),git('rev-parse','main'))
+  assert.equal(d.prepare()&&fs.readFileSync(d.tree+'/other.js','utf8'),'1\n')
 })
 test('a file deleted by the project stays deleted, and a clean merge needs no agent',async t=>{
   const {git,d,fix,change,note}=repo(t)
