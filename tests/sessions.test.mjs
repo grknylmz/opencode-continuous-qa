@@ -101,6 +101,24 @@ test('the panel shows every session and the chosen one in full',t=>{
   assert.ok(words.includes('Second')&&words.includes('Waits for free memory.')&&words.includes('Session 3 has not started yet'))
   pressed.find(x=>x[0]==='seat-2')[1]();pressed.find(x=>x[0]==='count-1')[1]();assert.deepEqual(acts,[['seat',2],['sessions',{count:1}]])
 })
+test('a problem that holds every session is told once, above the stacks',()=>{
+  const why='The model account has reached its limit.',node=(p={},kids)=>kids
+  const ui=new Proxy({},{get:(_,k)=>k==='text'?(x=>({text:x})):k==='button'?(()=>{}):node})
+  const seat=n=>({n,live:true,trouble:true,problem:why,agents:[],lines:[]})
+  const drawn=floor(ui,{mode:'team',live:true,phase:'Blocked',agents:{},counts:{},backlog:[],ready:[],needs:[],deciding:[],aside:[],shipped:[],passed:[],trouble:{text:why,since:0,tries:1},seats:{count:2,most:3,open:[seat(1),seat(2)]}},{width:900,page:'floor'},()=>{})
+  const words=[drawn].flat(Infinity).flatMap(x=>x?.text??[])
+  assert.equal(words.filter(x=>x===why).length,1)
+  assert.equal(words.filter(x=>x==='Waits for the problem above.').length,2)
+  assert.ok(words.indexOf(why)<words.indexOf('Waits for the problem above.'))
+})
+test('a session without an item shows what its agent does and no empty event box',()=>{
+  const node=(p={},kids)=>kids,ui=new Proxy({},{get:(_,k)=>k==='text'?(x=>({text:x})):k==='button'?(()=>{}):node})
+  const open=[{n:1,live:true,agents:['tester'],agent:{id:'tester',text:'fill main textarea'},lines:[]}]
+  const drawn=floor(ui,{mode:'team',live:true,running:true,phase:'Regression',agents:{},counts:{},backlog:[],ready:[],needs:[],deciding:[],aside:[],shipped:[],passed:[],seats:{count:1,most:3,open}},{width:900,page:'floor'},()=>{})
+  const words=[drawn].flat(Infinity).flatMap(x=>x?.text??[])
+  assert.ok(words.includes('fill main textarea'))
+  assert.ok(!words.includes('No events yet'))
+})
 test('two sessions build at the same time, survive a crash and end one by one',{timeout:240000},async t=>{
   const d=temp(t),demo=d+'/demo',plugin=d+'/plugin',names=['a','b','c','d']
   fs.mkdirSync(plugin);fs.mkdirSync(demo);fs.mkdirSync(d+'/.local/share/software-factory/actors',{recursive:true})

@@ -114,7 +114,7 @@ export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => v
   const stack = (x: Any) => {
     const i = x.live && x.item ? line.findIndex((l) => l[0] === x.station) : -1, a = x.agent, who = a?.id || (i < 0 ? null : line[i][2]), item = x.item || x.held, chosen = x.n === d.seat
     const [name, about]: Any[] = !x.live ? [x.held ? "Paused" : paused ? "Paused" : "Not started", x.refused || (paused ? "Resume to go on." : x.detail || "Starts soon.")]
-      : x.trouble ? ["On hold", x.problem || x.detail || ""]
+      : x.trouble ? ["On hold", trouble && (x.problem || x.detail) === trouble.text ? "Waits for the problem above." : x.problem || x.detail || ""]
       : who ? [crew[who].name, a ? a.live || a.text || crew[who].job : line[i] ? line[i][3] : ""]
       : x.phase === "Covered" ? ["Watching", "New work starts by itself when the project changes."]
       : [x.phase === "Waiting" ? "Waiting" : "Preparing", x.detail || "Getting ready"]
@@ -131,7 +131,7 @@ export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => v
         live && (a?.since || x.since) && quiet(clock(now - (a?.since || x.since)), { tabular: true, noWrap: true, shrink: false }),
       ]),
       say(about, { lineHeight: 20, maxLines: column ? 3 : 2, h: column ? undefined : 40 }),
-      (said.length > 0 || live && !column) && ui.col({ key: "said", gap: 6, w: "full", h: column ? undefined : 94, pad: 11, radius: 10, clip: 10, fill: "surface-2" }, said.length ? said.map((e: Any, n: number) => ui.text(e.text, { key: "e" + e.at + n, size: 12, lineHeight: 17, mono: true, color: n === said.length - 1 ? "text-base" : "text-weak", wrap: true, maxLines: 2 })) : [ui.text("No events yet", { size: 12, lineHeight: 17, mono: true, color: "text-weak" })]),
+      (said.length > 0 || live && full && !column) && ui.col({ key: "said", gap: 6, w: "full", h: column ? undefined : 94, pad: 11, radius: 10, clip: 10, fill: "surface-2" }, said.length ? said.map((e: Any, n: number) => ui.text(e.text, { key: "e" + e.at + n, size: 12, lineHeight: 17, mono: true, color: n === said.length - 1 ? "text-base" : "text-weak", wrap: true, maxLines: 2 })) : [ui.text("No events yet", { size: 12, lineHeight: 17, mono: true, color: "text-weak" })]),
       ui.spacer({ grow: 1 }),
       i >= 0 && ui.row({ key: "bars", gap: 4, w: "full" }, line.map(([id], n) => ui.box({ key: id, grow: 1, h: 4, radius: 2, clip: 2, fill: n < i ? green : n === i ? (x.trouble ? amber : blue) : "surface-3" }, [n === i && live && ui.box({ pin: { left: -40, top: 0, bottom: 0 }, w: 40, h: 4, fill: "#FFFFFF", opacity: 0.6, loop: move("slide:1.8:160:0") })]))),
       i >= 0 && ui.row({ key: "foot", gap: 8, w: "full" }, [quiet(a?.steps ? "Browser step " + (a.step || 0) + " of " + a.steps : [line[i][1], x.attempt > 1 ? "attempt " + x.attempt : "", x.ending ? "ends after this item" : ""].filter(Boolean).join("  ·  "), { tabular: true, truncate: true, grow: 1, minW: 0 }), quiet("Stage " + (i + 1) + " of " + line.length, { tabular: true, noWrap: true, shrink: false })]),
@@ -347,7 +347,7 @@ export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => v
   const grid = (team || paused) && !status && !(s.item && d.selected)
   const cannot = team && !trouble && !waiting.length && d.setup?.untested
   const floorPage = () => [
-    ...(team || paused ? [head, stacks, trouble && held] : [hero]),
+    ...(team || paused ? [head, held, stacks] : [hero]),
     lead && stage(lead),
     d.delivery?.waiting && notice("waiting", amber, [say(d.delivery.waiting, { grow: 1 })]),
     ask,
