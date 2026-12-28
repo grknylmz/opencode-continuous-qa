@@ -21,7 +21,7 @@ const up=(root,n,pid=process.pid)=>save(seat(root,n)+'/lock.json',{pid,epoch:'e'
 const dead=999999
 test('two sessions take different items, never the same file, and pick up after a crash',t=>{
   const root=temp(t);up(root,1);up(root,2)
-  const put=(title,files,x={})=>{const i=add(root,{detail:title,criteria:['x'],files});update(root,i.id,x);return i.id}
+  const put=(title,files,x={})=>{const i=add(root,{detail:title,kind:'bug',criteria:['x'],files});update(root,i.id,x);return i.id}
   const a=put('A',['a.js']),b=put('B',['a.js','b.js']),c=put('C',['c.js'])
   assert.equal(take(root,1).id,a);assert.equal(take(root,2).id,c,'B touches the file of A')
   assert.equal(take(root,1).id,a,'an interrupted item goes on in its session')

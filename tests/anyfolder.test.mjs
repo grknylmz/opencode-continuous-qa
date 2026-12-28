@@ -137,9 +137,9 @@ test('a person can end the wait before the next attempt',{timeout:90000},async t
   await f.until(()=>status().trouble?.tries>=2&&left()>7000,'a long wait')
   const tries=status().trouble.tries,due=new Date(status().nextRun).getTime()
   save(f.root+'/retry.json',{utc:'now'})
-  await f.until(()=>status().trouble?.tries>tries,'next attempt')
+  await f.until(()=>!fs.existsSync(f.root+'/retry.json'),'the wait ends')
   assert.ok(Date.now()<due,'it did not wait')
-  assert.equal(fs.existsSync(f.root+'/retry.json'),false)
+  await f.until(()=>status().trouble?.tries>tries,'next attempt')
 })
 test('a sandbox is copied again after an install that leaves the lockfile alone',async t=>{
   const d=temp(t),dir=d+'/app',src=d+'/src',list=dir+'/node_modules/.package-lock.json'

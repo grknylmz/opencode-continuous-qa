@@ -18,7 +18,7 @@ function project(t,sessions=1){
   const dir=temp(t);fs.mkdirSync(dir+'/.git')
   const root=home(dir);t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
   save(root+'/profile.json',{sessions,model:'p/m',focus:'g'});save(root+'/control.json',{mode:'team'})
-  const put=(title,files=[],x={})=>{const i=add(root,{detail:title,criteria:['x'],files});update(root,i.id,x);return i.id}
+  const put=(title,files=[],x={})=>{const i=add(root,{detail:title,kind:'bug',criteria:['x'],files});update(root,i.id,x);return i.id}
   return {dir,root,put,order:()=>load(root).items.filter(i=>i.status==='queued').map(i=>i.id)}
 }
 test('chosen items go first in their order and raise the number of sessions, never lower it',t=>{

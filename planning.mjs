@@ -16,6 +16,7 @@ const deciding='An item of a software factory is stuck. Nobody looks at it unles
   +'{"decision":"rewrite","reason":"why it failed","items":['+shape+']} if the criteria are unclear, wrong, too large or cannot be observed by a test. One item replaces it, two to four split it into parts that work on their own, in build order. Keep the meaning. Add nothing new. '
   +'{"decision":"aside","reason":"one or two plain sentences for a person"} if it is already solved, not worth more work, outside the goal or cannot be done here. Say honestly that it was not done or not verified. '
   +'{"decision":"ask","needs":"intent","reason":"why only a person can know this","question":"one short question","options":["first answer","second answer"],"recommended":"the option you would choose, word for word"} only if the answer cannot be found in the evidence and different answers lead to different work. Needs is intent for a choice about what the product should do, access for missing credentials or access, or irreversible for something that is hard to undo. Give 2 to 4 complete answers in plain words. Never ask about tests, selectors, code, retries or how the factory should work. Those are your decisions. An unclear detail with a sensible default is not a question. Choose the default and rewrite the item.'
+const ahead=' Other sessions are changing the files in busyFiles right now, and everything in the backlog builds on those. Return only items that need none of these files. If there are none, return no items.'
 const reading=' The program cannot run here, so nobody can test it. Every result is reviewed in the code and then approved by a person. Do not return items of kind check. Return only what the goal asks for and defects you can prove by reading the source. Criteria state what a user will observe.'
 const unrunnable=' The program cannot run here. A person approves the result instead of a test, so never call an item impossible because it cannot be tested.'
 // Without this the Planner writes criteria that every test then fails on.
@@ -77,7 +78,7 @@ async function decide(root,item,{evidence,ask,tell,clean}){
       const {title:name,detail:journey,criteria,files,route,unseen}=parts[0],kind=kinds.includes(parts[0].kind)?parts[0].kind:i.kind
       const notes=note(parts.length>1?'split':'rewrite',{before:{title:i.title,criteria:i.criteria}})
       // The original words stay visible. Parts share the limit, so splitting cannot go on forever.
-      Object.assign(i,again,{title:name,journey,criteria,files,route,unseen,kind,instructions:undefined,notes})
+      Object.assign(i,again,{fixing:undefined,title:name,journey,criteria,files,route,unseen,kind,instructions:undefined,notes})
       const more=parts.slice(1).map(p=>({id:b.next++,...p,kind:kinds.includes(p.kind)?p.kind:i.kind,status:'queued',source:i.source,attempts:0,decisions:i.decisions,answers:i.answers,from:i.id,created:Date.now()}))
       b.items=[...b.items.filter(k=>k!==i),i,...more]
       fs.rmSync(root+'/drafts/'+i.id+'.json',{force:true})
@@ -139,8 +140,14 @@ export async function planWork(root,team,evidence,ask,tell=()=>{},{session=1,cur
     // The repair itself was interrupted too often. That is a question now.
     if(suite&&!item)return await planWork(root,team,evidence,ask,tell,{session,current,behind})
     if(!item&&stuck(load(root)).length)continue
-    if(!item&&queued(load(root)).length&&!claimable(root,load(root),session)&&load(root).items.some(i=>elsewhere(i)||['ready','verified'].includes(i.status)&&owner(i)!==session&&working(root,owner(i))))
-      throw rest('The open items build on work of another session',()=>claimable(root,load(root),session)||!queued(load(root)).length)
+    const theirs=i=>elsewhere(i)||['ready','verified'].includes(i.status)&&owner(i)!==session&&working(root,owner(i))
+    const stopped=!item&&queued(load(root)).length>0&&!claimable(root,load(root),session)&&load(root).items.some(theirs)
+    if(stopped){
+      // Rather than wait, look once for work in files nobody holds.
+      const last=read(root+'/ahead.json'),looked=last.goal===goal&&Date.now()-last.at<1800000
+      if(found||suite||looked||queued(load(root)).length>=12)throw rest('The open items build on work of another session',()=>claimable(root,load(root),session)||!queued(load(root)).length)
+      if(!done){await own();continue}
+    }
     if(!item){
       if(!found){
         // Another session looked a moment ago. Searching twice finds nothing more.
@@ -151,12 +158,14 @@ export async function planWork(root,team,evidence,ask,tell=()=>{},{session=1,cur
       }
       const b=load(root),none=stale=>{if(!stale)save(root+'/scouted.json',{at:Date.now(),session,goal});return {covered:true,journey:'No open work within the goal',criteria:[],files:[],queue:[],next:found?.next}}
       if(found)return none()
-      found=await ask('scout',scouting+(evidence.untested?reading:able)+(paths.length?'':bare)+(team.quiet>0&&team.history?.at(-1)?.outcome==='covered'?deeper:''),{goal,...evidence,backlog:b.items.slice(-60).map(i=>i.title+' · '+i.status),needsPerson:asking(b).map(i=>i.title),setAside:b.items.filter(i=>i.status==='aside').slice(-40).map(i=>i.title+' · '+text(i.reason,160))})
+      const busyFiles=stopped?[...new Set(b.items.filter(theirs).flatMap(i=>i.files||[]))]:undefined
+      found=await ask('scout',scouting+(stopped?ahead:'')+(evidence.untested?reading:able)+(paths.length?'':bare)+(team.quiet>0&&team.history?.at(-1)?.outcome==='covered'?deeper:''),{goal,...evidence,...(stopped?{busyFiles}:{}),backlog:b.items.slice(-60).map(i=>i.title+' · '+i.status),needsPerson:asking(b).map(i=>i.title),setAside:b.items.filter(i=>i.status==='aside').slice(-40).map(i=>i.title+' · '+text(i.reason,160))})
+      if(stopped)save(root+'/ahead.json',{at:Date.now(),session,goal})
       const list=(Array.isArray(found.items)?found.items:[]).filter(x=>typeof x?.journey==='string'&&x.journey.trim()&&!(evidence.untested&&x.kind==='check')).slice(0,12).map(clean)
       // Measured work that another session is doing or has not shipped is not new.
       // Neither are measurements of code that another session has changed since.
       const stale=evidenceAudits.length>0&&behind(),audits=stale?[]:evidenceAudits.filter(a=>!load(root).items.some(i=>i.lane===a.lane&&(['queued','active'].includes(i.status)||['ready','verified'].includes(i.status)&&owner(i)!==session)))
-      if(!list.length&&!audits.length)return none(stale)
+      if(!list.length&&!audits.length){if(stopped)continue;return none(stale)}
       fs.rmSync(root+'/scouted.json',{force:true})
       change(root,b=>{
         const seen=new Set(b.items.map(i=>i.detail)),ids=new Map()
@@ -186,7 +195,7 @@ export async function planWork(root,team,evidence,ask,tell=()=>{},{session=1,cur
     if(change(root,b=>{const i=b.items.find(k=>k.id===item.id);if(!i||!clash(root,b,i,session))return;Object.assign(i,{status:'queued',starts:0});return true}))continue
     break
   }}finally{done?.()}
-  return {id:item.id,title:item.title,kind:item.kind,journey:item.journey||item.detail,criteria:item.criteria,files:item.files||[],route:item.route,lane:item.lane,attempt:(item.tried??item.attempts??0)+1,...(item.instructions?{instructions:item.instructions}:{}),...(item.answers?.length?{answers:item.answers}:{}),...(item.unseen?{unseen:item.unseen}:{}),queue:queued(load(root))}
+  return {id:item.id,title:item.title,kind:item.kind,journey:item.journey||item.detail,criteria:item.criteria,files:item.files||[],route:item.route,lane:item.lane,...(item.source==='you'?{asked:true}:{}),attempt:(item.tried??item.attempts??0)+1,...(item.instructions?{instructions:item.instructions}:{}),...(item.answers?.length?{answers:item.answers}:{}),...(item.unseen?{unseen:item.unseen}:{}),queue:queued(load(root))}
 }
 export function advance(root,team,plan,focus,outcome,reason,extra={}){
   team.focus=focus||''

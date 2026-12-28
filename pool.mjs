@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import {execFileSync} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {hash,read,save} from './state.mjs'
@@ -94,6 +95,12 @@ export function createPool({root,dir,profile,track=c=>c,tell=()=>{}}){
     s.origin=origin;s.child=child
     tell('Team','The app is running ('+Math.round((Date.now()-began)/1000)+' s)')
   }
+  // Memory of a server and everything it started. Each runs in a group of its own.
+  function memory(){
+    const sum=new Map()
+    try{for(const line of execFileSync('/bin/ps',['-axo','pgid=,rss='],{encoding:'utf8',timeout:5000}).split('\n')){const [g,kb]=line.trim().split(/\s+/).map(Number);if(g)sum.set(g,(sum.get(g)||0)+kb/1024**2)}}catch{}
+    return s=>(s.children||[]).reduce((n,c)=>n+(sum.get(c.pid)||0),0)
+  }
   // Checks that run side by side share one server. Only the first prepares it.
   const queue=new Map()
   function inTurn(name,fn){
@@ -119,6 +126,18 @@ export function createPool({root,dir,profile,track=c=>c,tell=()=>{}}){
       return found.length?diagnostic(found.slice(0,8).join('\n')):undefined
     },
     workspace:(name,src)=>inTurn(name,async()=>{await sync(name,src);return slots.get(name).cwd}),
+    // Development servers grow for hours. Between rounds is the time to start afresh.
+    trim(limit=Number(profile().serverMemoryGB)||Math.max(3,os.totalmem()/1024**3/8)){
+      const used=memory(),big=[...slots.values()].filter(s=>s.origin&&used(s)>limit)
+      for(const s of big){tell('Team','Closing the app ('+(s.name==='stable'?'current version':'version with changes')+'), because it uses '+used(s).toFixed(1)+' GB of memory. It starts again when it is needed');stop(s)}
+      return big.length
+    },
+    // A session without work gives its memory back. The copies stay.
+    rest(){
+      const open=[...slots.values()].filter(s=>s.origin)
+      for(const s of open)stop(s)
+      if(open.length)tell('Team','Closed the app while there is nothing to do')
+    },
     close(){for(const s of slots.values())stop(s);fs.rmSync(pids,{force:true})}
   }
 }

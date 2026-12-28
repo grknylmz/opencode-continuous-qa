@@ -85,7 +85,7 @@ export function act(root,{op,id,to,text,kind}){
       const detail=String(text||'').trim()
       if(!detail)throw Error('Describe the backlog item')
       fs.rmSync(past(root,item.id),{force:true})
-      return Object.assign(item,{journey:undefined,unseen:undefined,instructions:undefined,answers:undefined,notes:undefined,decisions:0,tried:0,attempts:0,detail:detail.slice(0,4000),title:title(detail),criteria:[],files:[],source:'you',lane:undefined,together:undefined,...(kinds.includes(kind)?{kind}:{})})
+      return Object.assign(item,{journey:undefined,unseen:undefined,instructions:undefined,answers:undefined,notes:undefined,decisions:0,tried:0,attempts:0,detail:detail.slice(0,4000),title:title(detail),criteria:[],files:[],source:'you',lane:undefined,together:undefined,fixing:undefined,...(kinds.includes(kind)?{kind}:{})})
     }
     if(op==='move'){
       const list=queued(b).filter(i=>i!==item);list.splice(Math.max(0,Math.min(list.length,Number(to)||0)),0,item)
@@ -119,8 +119,12 @@ export const request=(dir,x)=>x.op==='parallel'?parallel(dir,x.ids):act(home(dir
 // built together. Measured technical work reaches across files. What another
 // session built but did not ship is missing here, so work on top of it is left
 // to that session.
+// A check only looks, so nothing waits for it until it found a defect to repair.
+// It does not wait for work in progress either, but for finished work that is
+// still missing here, because it may be there to test exactly that.
+const looks=i=>i.kind==='check'&&!i.fixing
 function blocker(root,b,item,session=1){
-  const why=o=>item.after===o.id?'after':item.lane&&o.lane?'lane':!(item.together&&o.together)&&(o.files||[]).some(f=>(item.files||[]).includes(f))?'files':undefined
+  const why=o=>item.after===o.id?'after':item.lane&&o.lane?'lane':!(item.together&&o.together)&&!looks(o)&&!(looks(item)&&o.status==='active')&&(o.files||[]).some(f=>(item.files||[]).includes(f))?'files':undefined
   const near=b.items.filter(o=>o!==item&&why(o)),held=near.filter(o=>['ready','verified'].includes(o.status))
   const elsewhere=o=>owner(o)!==session&&working(root,owner(o)),mine=held.some(o=>owner(o)===session)
   const o=near.find(o=>o.id===item.after&&o.status==='queued')||near.find(o=>o.status==='active'&&elsewhere(o))||held.find(o=>elsewhere(o)&&(!mine||owner(o)<session))

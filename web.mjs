@@ -19,7 +19,9 @@ export function validate(t){
   if(t.viewport!==undefined&&!Object.hasOwn(viewports,t.viewport))throw Error('Use viewport phone or desktop')
   const kept=new Map()
   for(const s of t.steps){
-    if(!actions.concat(assertions).includes(s.op)||typeof s.selector!=='string'||!s.selector||s.selector.length>240||typeof (s.value??'')!=='string'||s.value?.length>500)throw Error('Invalid test step')
+    // The reason goes back to an agent, so it names what is wrong.
+    const wrong=!actions.concat(assertions).includes(s.op)?'unknown operation '+String(s.op).slice(0,40):typeof s.selector!=='string'||!s.selector?s.op+' needs a selector':s.selector.length>240?'a selector can have up to 240 characters':typeof (s.value??'')!=='string'?'the value of '+s.op+' must be a string':s.value?.length>4000?'a value can have up to 4000 characters':/:(has-)?text\(/.test(s.selector.replace(/:(has-)?text\((["'])(?:(?!:(has-)?text\()[\s\S])*\2\)$/,''))?':text("...") and :has-text("...") can stand only once, at the end of a selector':''
+    if(wrong)throw Error('Invalid test step '+(t.steps.indexOf(s)+1)+': '+wrong)
     if(['fill','select','text','value','contains','url','goto','remember'].includes(s.op)&&typeof s.value!=='string')throw Error('Missing expected value')
     if(['contains','url'].includes(s.op)&&!s.value)throw Error('Empty assertion')
     if(s.op==='remember'){if(!/^[a-z]\w{0,20}$/i.test(s.value)||s.value==='unique')throw Error('Remember an address or a text under a short name');kept.set(s.value,s.selector==='html'?'address':'text')}
@@ -50,11 +52,11 @@ export async function runStep({s,limit}){
   const names=e=>[e.innerText,e.getAttribute('aria-label'),e.getAttribute('placeholder'),e.getAttribute('title'),...[...(e.labels||[])].map(l=>l.innerText),e.matches('input[type=submit],input[type=button]')?e.value:''].map(norm).filter(Boolean)
   const {op,selector,value}=s
   const action=['fill','click','select','check','uncheck','enter'].includes(op)
-  const named=/^([\s\S]*?):text\((["'])([\s\S]*)\2\)$/.exec(selector)
+  const parts=/^([\s\S]*?):(has-)?text\((["'])([\s\S]*)\3\)$/.exec(selector),named=parts&&{css:parts[1]||'*',part:!!parts[2],name:norm(parts[4])}
   const expires=Date.now()+limit
   // Layout can differ between two places that show the same remembered text.
   const plain=s.recalled?norm:x=>x
-  let el,actual='',ok=false,kept='',since=0
+  let el,actual='',ok=false,kept='',since=0,near=''
   do{
     if(op==='url'){
       actual=location.pathname+location.search;ok=actual.includes(value)
@@ -62,9 +64,12 @@ export async function runStep({s,limit}){
       continue
     }
     let list
-    try{list=[...document.querySelectorAll(named?named[1]||'*':selector)]}catch{return {ok:false,invalid:'Invalid CSS selector '+selector}}
+    try{list=[...document.querySelectorAll(named?named.css:selector)]}catch{return {ok:false,invalid:'Invalid CSS selector '+selector}}
     if(named){
-      list=list.filter(e=>seen(e)&&names(e).includes(norm(named[3])))
+      const all=list.filter(seen),within=e=>names(e).filter(n=>n.includes(named.name)).sort((a,b)=>a.length-b.length)[0]
+      list=all.filter(e=>named.part?named.name&&within(e):names(e).includes(named.name))
+      // A longer name is a different control, but it explains why this one is missing.
+      near=list.length||!named.name?'':all.map(within).filter(Boolean).sort((a,b)=>a.length-b.length)[0]?.slice(0,100)||''
       list=list.filter(e=>!list.some(o=>o!==e&&e.contains(o)))
     }else if(list.length>1){const shown=list.filter(seen);if(shown.length===1)list=shown}
     if(list.length>1){
@@ -72,6 +77,8 @@ export async function runStep({s,limit}){
       return {ok:false,invalid:'Ambiguous selector '+selector}
     }
     el=list[0]
+    // A label stands for its control. By itself it has no value or state.
+    if(el?.localName==='label'&&el.control&&['fill','select','check','uncheck','enter','value','checked','unchecked','enabled','disabled'].includes(op))el=el.control
     const visible=!!el&&seen(el)
     if(op==='hidden'){actual=!visible;ok=actual}
     else if(el){
@@ -123,7 +130,7 @@ export async function runStep({s,limit}){
   }while(!ok&&Date.now()<expires)
   if(ok&&op==='remember')return {ok,kept}
   if(ok)return {ok,...(!action?{actual:String(actual).slice(0,200)}:{})}
-  return {ok:false,actual:String(actual).slice(0,200),...(!el&&!['hidden','url'].includes(op)||action||op==='remember'?{invalid:(actual?actual+': ':'Missing or unavailable ')+selector}:{})}
+  return {ok:false,actual:String(actual).slice(0,200),...(!el&&!['hidden','url'].includes(op)||action||op==='remember'?{invalid:(actual?actual+': ':'Missing or unavailable ')+selector+(!el&&near?'. There is one named "'+near+'", but :text needs the whole name':'')}:{})}
 }
 const limitFor=p=>Math.max(500,(p?.stepSeconds||(p?.serve?10:2.5))*1000)
 // The Desktop copy keeps its position on the host, so a page load continues the test.
@@ -298,9 +305,13 @@ async function look(page){
     }
   }
 }
-async function drive(page,h,test){
-  const checks=[],places=Object.create(null)
+async function drive(page,h,test,places=Object.create(null)){
+  const checks=[]
   await page.waitForTimeout(300)
+  // A run stops at the first failure. A selector no browser understands has to
+  // show before that, or the test is locked with a step that can never pass.
+  const bad=await page.evaluate(list=>{const none=document.createDocumentFragment();return list.findIndex(s=>{try{none.querySelector(s.replace(/:(has-)?text\((["'])[\s\S]*\2\)$/,'')||'*')}catch{return true}})},test.steps.map(s=>s.selector||'html')).catch(()=>-1)
+  if(bad>=0)return {ok:false,at:bad,checks,invalid:'Invalid CSS selector '+test.steps[bad].selector}
   for(const [index,step] of test.steps.entries()){
     h.onStep?.(index,step)
     const shot=h.shots?.[index]
@@ -335,6 +346,37 @@ async function drive(page,h,test){
     if(!r.ok)return {ok:false,at:index,checks,...(r.invalid?{invalid:r.invalid}:{})}
   }
   return {ok:true,checks}
+}
+// Text that is still being written says little about the page. Wait until it rests.
+async function settle(page,ms=5000){
+  const end=Date.now()+ms
+  for(let last,since=Date.now();Date.now()<end;){
+    const now=await page.evaluate(()=>document.body?.innerText??'').catch(()=>undefined)
+    if(now===undefined||now!==last){last=now;since=Date.now()}
+    else if(Date.now()-since>=700)return
+    await page.waitForTimeout(150)
+  }
+}
+// A page that stays open, so an agent can go on from where it stands. Nothing
+// here is a result. Tests always run in a session of their own.
+export async function openPage(browser,h,{route,viewport='desktop'}={}){
+  const context=await browser.newContext({viewport:viewports[viewport],serviceWorkers:'block',acceptDownloads:false})
+  const id=token(),places=Object.create(null)
+  try{
+    await context.route('**/*',r=>new URL(r.request().url()).origin===h.origin?r.continue():r.abort())
+    const page=await context.newPage()
+    const response=await page.goto(route?h.origin+route:h.url,{timeout:120000})
+    if(!response||response.status()>=(route?500:400))throw Error('Preview did not load')
+    return {
+      async run(steps,image){
+        const r=await drive(page,h,expand({steps},id),places)
+        await settle(page)
+        if(image)await page.screenshot({path:image,timeout:15000,animations:'disabled'}).catch(()=>{})
+        return mask({...r,page:await look(page).catch(()=>undefined)},id)
+      },
+      close:()=>context.close().catch(()=>{})
+    }
+  }catch(e){await context.close().catch(()=>{});throw e}
 }
 export async function chromiumRun(browser,h,test,image,viewport=viewports[test?.viewport||'desktop'],inspect=false){
   const context=await browser.newContext({viewport,serviceWorkers:'block',acceptDownloads:false})

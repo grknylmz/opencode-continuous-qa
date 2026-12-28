@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {hash,save,spread} from './state.mjs'
-import {host,validate,chromiumRun,desktopRun,viewports} from './web.mjs'
+import {host,validate,chromiumRun,desktopRun,local,openPage,viewports} from './web.mjs'
 import {architecture,audit} from './metrics.mjs'
 
 export function restore(source,target,expected,name='verified.patch'){
@@ -121,7 +121,8 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     return result
   }
   // `stale` decides whether a failing test says nothing about this version.
-  async function verify(src,tests,label,live=false,stale){
+  // Without `again` a failure counts at once, for callers that repeat it themselves.
+  async function verify(src,tests,label,live=false,stale,again=true){
     for(const t of tests)validateCase(t,!!browser)
     const attempt=async(i,live)=>{
       const t=tests[i],r=await play(src,t,i===0?label:label+'-'+i,live)
@@ -145,7 +146,7 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
       // A busy server can miss one deadline. A real regression repeats when it runs alone.
       for(const [i,e] of failed.sort((a,b)=>a[0]-b[0])){
         let error=e
-        if(pool||browser&&parallel>1&&tests.length>1)try{done.set(i,{...await attempt(i),repeated:true});continue}catch(e){error=e}
+        if(again&&(pool||browser&&parallel>1&&tests.length>1))try{done.set(i,{...await attempt(i),repeated:true});continue}catch(e){error=e}
         if(error.provider||!await stale?.(tests[i],i,error))throw error
         done.set(i,undefined)
       }
@@ -177,12 +178,52 @@ export function laboratory({run,root,profile,files,browser,onCopy,processFor,exe
     return {images:images.filter(f=>fs.existsSync(f)),evidence}
   }
   // Exploration has no expectation. It shows an agent what a few steps lead to.
-  async function explore(src,test,label){
-    try{
-      validate({title:'Explore',steps:[...test.steps,{op:'visible',selector:'html'}],...(test.route?{route:test.route}:{})})
-      const {page,...r}=await serve(src,null,h=>chromiumRun(browser,h,{...test},run+'/'+label+'.png',undefined,true))
-      return {ok:r.ok,at:r.at,problem:r.invalid,page}
-    }catch(e){return {ok:false,problem:e.message.slice(0,300)}}
+  // Pages stay open, so the next look goes on instead of starting over. One that
+  // had to close is brought back by repeating the steps that led to it.
+  function explorer(src,{route,most=4}={}){
+    const pages=new Map();let shut=false,count=0
+    const drop=async p=>{const live=p.live;p.live=undefined;if(live){await live.page?.close();live.release();await live.ended}}
+    async function open(p){
+      const live={};let release
+      const held=new Promise(r=>{release=r});live.release=release
+      const h=await new Promise((resolve,reject)=>{live.ended=serve(src,null,async h=>{resolve(h);await held}).catch(reject)})
+      try{live.page=await openPage(browser,h,{route:p.route,viewport:p.viewport})}catch(e){release();await live.ended;throw e}
+      if(shut){await live.page.close();release();await live.ended;throw Error('Cancelled')}
+      p.live=live
+      if(p.done.length){
+        const r=await live.page.run(p.done)
+        if(!r.ok){await drop(p);throw Error('The steps that led to '+p.id+' no longer work. Start with a fresh page')}
+      }
+    }
+    async function visit(p,steps,label){
+      const started=Date.now(),seen=x=>({id:p.id,...(p.route?{route:p.route}:{}),...(p.viewport?{viewport:p.viewport}:{}),done:[...p.done],steps,...x})
+      try{
+        // Assertions change nothing, so only actions count towards the length of a test.
+        validate({title:'Explore',steps:[...p.done,...steps,...(p.done.length+steps.length<40?[{op:'visible',selector:'html'}]:[])],...(p.route?{route:p.route}:{})})
+        if(!p.live)await open(p)
+        p.used=Date.now()
+        const r=await p.live.page.run(steps,run+'/'+label+'.png')
+        const acted=['fill','click','select','check','uncheck','enter','goto','back','reload','remember']
+        p.done.push(...steps.slice(0,r.ok?steps.length:r.at).filter(s=>acted.includes(s.op)))
+        return seen({ok:r.ok,...(r.ok?{}:{at:r.at,problem:r.invalid||r.checks?.at(-1)?.actual}),page:r.page,ms:Date.now()-started})
+      }catch(e){await drop(p).catch(()=>{});return seen({ok:false,problem:e.message.slice(0,300)})}
+    }
+    return {
+      async look(requests,label){
+        const used=new Set(),jobs=requests.map(x=>{
+          const from=pages.get(x.from),steps=Array.isArray(x.steps)?x.steps:[]
+          if(from&&!used.has(from.id)){used.add(from.id);return {p:from,steps}}
+          // Two ways on from one page need two pages.
+          const p={id:'page'+ ++count,route:from?from.route:local(x.route)?x.route:route,viewport:from?from.viewport:Object.hasOwn(viewports,x.viewport)?x.viewport:undefined,done:[...(from?.done||[])],used:Date.now()}
+          pages.set(p.id,p);used.add(p.id)
+          return {p,steps,...(x.from&&!from?{lost:true}:{})}
+        })
+        const rest=[...pages.values()].filter(p=>p.live&&!used.has(p.id)).sort((a,b)=>b.used-a.used)
+        for(const p of rest.slice(Math.max(0,most-jobs.length)))await drop(p)
+        return spread(jobs,4,({p,steps,lost},n)=>lost?{id:p.id,steps,ok:false,problem:'There is no open page with that id. Leave out from to start a fresh one'}:visit(p,steps,label+(n?'-'+n:'')))
+      },
+      async close(){shut=true;for(const p of pages.values())await drop(p).catch(()=>{})}
+    }
   }
-  return {measure,play,verify,explore,showcase,parallel}
+  return {measure,play,verify,explorer,showcase,parallel}
 }

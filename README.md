@@ -50,10 +50,11 @@ The factory normally builds one item at a time. `/factory-sessions 2`, or **Para
 To choose what is built at the same time, tick items under **Next up** in the panel or on the page and select **Build in parallel**. They go to the front of the backlog, and the number of sessions rises to match, up to 3. Further items follow as sessions become free. The number stays until you change it.
 
 - Each session has its own branch, worktree and app server. They share the backlog, the saved tests and the records.
-- Items that touch the same files, or that build on work another session has not shipped yet, wait. The item says what it waits for.
+- Items that touch the same files, or that build on work another session has not shipped yet, wait. The item says what it waits for. A check does not wait for work in progress, and nothing waits for it, until it finds a defect to repair.
+- If everything open waits for another session, a free session looks once for work in other files. It looks again after half an hour at the earliest.
 - Items you chose together do not wait because of shared files. If their changes overlap, an agent combines them and all checks run again. If that fails, the later item is built again on top of the other. They still wait if one builds on the other, or if both are technical work.
 - Sessions ship one after another. Each merges the work of the others and repeats all checks before it ships.
-- A further session needs about 10 GB of free memory if the project runs on a development server, otherwise about 2 GB. Without that it waits and says so.
+- A further session needs about 10 GB of free memory if the project runs on a development server, otherwise about 2 GB. It needs as much free disk space, because macOS moves memory there. Without that it waits and says so. A session without work closes its app after two minutes.
 - Expect less than double the speed and up to double the model use per hour with two sessions.
 
 This needs a project with its own Git repository.
@@ -159,7 +160,7 @@ Version 4 replaces Continuous QA. The installer moves its projects, tests and hi
 | --- | --- |
 | No `/factory` command | Restart Desktop and open a local project session. |
 | No panel | Approve it under **Settings > Extensions > Plugins**. Desktop asks again after an update. |
-| "No credit left" | The model account needs credit, or start again from a session with another model. |
+| "No credit left" or "reached its limit" | The model account needs credit or a higher limit, or start again from a session with another model. The factory asks again when the limit ends, or every 30 minutes. Select **Try again now** once it is solved. |
 | Work is verified but not shipped | Commit your own edits to the files the floor names. Shipping retries by itself. |
 | An item needs you | Open it and choose or write an answer. |
 | An item was set aside | Open it to read the reason. Retry it if you still want it, or add it again in other words. |

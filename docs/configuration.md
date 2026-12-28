@@ -94,12 +94,17 @@ For a library with no generated CLI cases, omit `command`. To measure performanc
 | `requireFocus` | false | Set to true to require a visible dashboard for all team replays. A completed Desktop replay can otherwise be checked in the background. |
 | `parallel` | 4 | How many saved tests run side by side, from 1 to 8. Each has its own browser session. A test that fails in company runs again alone before it counts. Set to 1 if tests of the project disturb each other. |
 | `sessions` | 1 | How many sessions build at the same time, from 1 to 3. Set by `/factory-sessions` and the panel, and raised by **Build in parallel**. Needs a Git project with delivery switched on. |
-| `sessionMemoryGB` | 10 or 2 | Free memory a further session needs before it starts. 10 if the development server is reused between rounds, otherwise 2. |
+| `sessionMemoryGB` | 10 or 2 | Free memory, and free disk space, a further session needs before it starts. 10 if the development server is reused between rounds, otherwise 2. |
+| `serverMemoryGB` | an eighth of the memory, at least 3 | A development server that uses more than this is closed between rounds and starts again when it is needed. |
 | `keepRuns` | 12 | Recent run directories to retain for each session, plus the active verified team patch. |
 
-The dashboard counts model calls for information. There is no cap. Rounds run back to back. A new source snapshot keeps the saved tests and tasks when the project uses a branch, and starts a new baseline otherwise. A changed focus replaces the task list. The worker retries transient model failures up to twice, then waits between 5 seconds and 5 minutes. Recovery restarts from saved work and may repeat an unfinished test or spend another model call.
+The dashboard counts model calls for information. There is no cap. Rounds run back to back. A new source snapshot keeps the saved tests and tasks when the project uses a branch, and starts a new baseline otherwise. A changed focus replaces the task list. The worker retries transient model failures up to twice, then waits between 5 seconds and 5 minutes. A spent budget is not retried. The worker waits until the limit ends if the service says when, otherwise 30 minutes, and reports it once. A model failure does not count as an interruption of the item. Recovery restarts from saved work and may repeat an unfinished test or spend another model call.
 
 A change first runs against all saved tests and the project tests. Only then does the factory check whether each edit is needed. The finished patch passes everything once more. A saved test that also fails without the change is set aside, does not count against it, and becomes an item to look at next.
+
+While the Designer looks for the right controls, its pages stay open, so each look goes on from the last one. What it saw is kept in `seen/` for the next attempt at the same item. The tests themselves always start in a fresh session.
+
+Bugs must contradict the documentation or the code. Features and improvements are judged by the criteria of the item, also where the documentation is silent.
 
 ## Read the evidence
 

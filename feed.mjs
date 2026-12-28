@@ -74,7 +74,7 @@ export function fromReply(role,x){
     return [[who,'Added '+count(items.length,'item')+' to the backlog'],...items.slice(0,12).map(i=>[who,'+ '+short(i.title||i.journey,110)+(i.kind?' ('+i.kind+')':'')])]
   }
   if(role==='designer'){
-    if(x.explore)return [who,'Wants to see '+(x.explore.route||'the start page')+' after '+count(x.explore.steps?.length||0,'step')]
+    if(x.explore)return [who,'Wants to see '+[x.explore].flat().slice(0,4).map(p=>p?.from?count(p.steps?.length||0,'more step')+' on an open page':(p?.route||'the start page')+' after '+count(p?.steps?.length||0,'step')).join(', ')]
     if(x.primary?.title)return [who,'Test ready: '+short(x.primary.title,150)+(x.primary.steps?' ('+count(x.primary.steps.length,'step')+')':'')]
   }
   if(role==='inspector'&&x.observed)return [who,(Array.isArray(x.issues)&&x.issues.length?count(x.issues.length,'visual issue')+': '+x.issues.slice(0,3).map(i=>short(i,90)).join('; '):'No visual issues')]

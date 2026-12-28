@@ -5,7 +5,7 @@ import {change,claimable,load,toFront} from './backlog.mjs'
 import {claim,count,locked,needed,owner,seat,seats,turn} from './sessions.mjs'
 import {share} from './bank.mjs'
 import {createRecorder} from './record.mjs'
-import {engineer,narrow,recheck,retire} from './engineering.mjs'
+import {engineer,narrow,recheck,retire,timing} from './engineering.mjs'
 import {openDelivery,supported} from './delivery.mjs'
 import {openMirror} from './mirror.mjs'
 import {arrange,isWeb,merge} from './setup.mjs'
@@ -33,7 +33,12 @@ if(fs.existsSync(lock)){
   if(alive(holder.pid)||Date.now()-fs.statSync(lock).mtimeMs<5000)process.exit()
   fs.rmSync(lock,{force:true})
 }
-try{fs.writeFileSync(lock,JSON.stringify({pid:process.pid,epoch}),{flag:'wx'})}catch{process.exit()}
+// The lock appears with its content, so nobody reads it half written.
+try{
+  const full=lock+'.'+process.pid
+  fs.writeFileSync(full,JSON.stringify({pid:process.pid,epoch}))
+  try{fs.linkSync(full,lock)}finally{fs.rmSync(full,{force:true})}
+}catch{process.exit()}
 // Timers rest during a long scan of a large folder. The scan reports by itself.
 pulse.beat=()=>{try{const now=new Date();if(read(lock).pid===process.pid)fs.utimesSync(lock,now,now)}catch{}}
 const once=control().mode==='sprint',engineering=true
@@ -111,8 +116,14 @@ function output(child,ms=90000){
     child.once('close',code=>{clearTimeout(timer);resolve({code,stdout,stderr})})
   })
 }
+// The account has no more budget. Asking again soon changes nothing.
+const spent=/\b1113\b|余额|insufficient|credit|balance|spend limit|usage limit|quota|billing/i
+// When the service says the limit ends, as far as it says so.
+function reset(text){const at=Date.parse(/resets? at ([^.]+?(?:GMT|UTC)[+-]?\d*)/i.exec(text)?.[1]);return at>Date.now()?at:undefined}
 // `provider` marks failures of the model service, which say nothing about the task.
 async function ask(role,task,input,image){
+  // The service can fail for half a minute. A round in progress is worth that
+  // wait. Before one has started there is nothing to lose, so go back sooner.
   for(let retry=0;;retry++){
     try{return await requestModel(role,task,input,image)}
     catch(e){
@@ -120,7 +131,7 @@ async function ask(role,task,input,image){
       if(ending||retry>=2||!transient||e.final)throw e
       event(root,'model-retry',{role,retry:retry+1})
       note('Retrying',role+' · retry '+(retry+1)+' of 2 · '+e.message.slice(0,160))
-      await wait(2000*3**retry)
+      await wait(!e.provider?1000:['scout','planner'].includes(role)?2000*3**retry:[5000,30000][retry])
     }
   }
 }
@@ -144,10 +155,10 @@ async function requestModel(role,task,input,image){
   if(!runtime.cli)throw Object.assign(Error('OpenCode was not found. Run the setup of the Software Factory again'),{provider:true,final:true})
   const c=spawn(runtime.cli,[...argv,message],{cwd:dataRoot+'/actors',detached:true,stdio:['ignore','pipe','pipe']})
   const began=Date.now(),recorded=(error,reply)=>records.agent({role,model:profile.model,session:id,at:began,ms:Date.now()-began,error,item:input.item?.id},reply)
-  const fail=text=>{floor.agent(role,{state:'failed',text});if(!ending)recorded(text);return Object.assign(Error(role+': '+text),{provider:true,final:/no credit left/.test(text)})}
+  const fail=text=>{floor.agent(role,{state:'failed',text});if(!ending)recorded(text);return Object.assign(Error((limit?'The model account has reached its limit. ':role+': ')+text),{provider:true,final:limit,limit,until:limit?reset(text):undefined})}
   const who=role[0].toUpperCase()+role.slice(1)
   floor.agent(role,{state:'working',text:'Reading '+Math.max(1,Math.round(Buffer.byteLength(prompt)/1000))+' KB of evidence'+(images.length?' and '+images.length+' screenshot'+(images.length>1?'s':''):''),call:true})
-  let text='',id,problem='',pending=''
+  let text='',id,problem='',pending='',limit=false
   // Output arrives line by line, so the floor can show an agent while it works.
   c.stdout.on('data',d=>{
     pending+=d
@@ -160,10 +171,10 @@ async function requestModel(role,task,input,image){
       if(event.type==='reasoning'&&event.part?.text)tell(who,event.part.text,{kind:'thought',max:400})
       if(event.type==='text'&&event.part?.text)text+=event.part.text
       const error=event.error?.data?.message||event.error?.message
-      if(event.type==='error')problem=error||'Provider error'
+      if(event.type==='error'){problem=error||'Provider error';if(spent.test(problem))limit=true}
       // Waiting for a refill does not help. Stop at once and say why.
       if(event.type==='retry'){
-        if(/"?1113"?|余额|insufficient|credit|balance|spend limit|quota|billing/i.test(JSON.stringify(event.error||''))){problem='The account of '+profile.model.split('#')[0]+' has no credit left ('+error+')';c.stop?.()}
+        if(spent.test(JSON.stringify(event.error||''))){limit=true;problem='The account of '+profile.model.split('#')[0]+' has no credit left ('+error+')';c.stop?.()}
         else tell(who,'The model service is busy. Attempt '+event.attempt)
       }
     }
@@ -235,7 +246,8 @@ async function deliver(delivery,env,mirror){
     fs.rmSync(merged,{recursive:true,force:true})
     const files=shot(delivery.tree,merged)
     const lab=laboratory({...env,files,live:false})
-    let [{kept,failed},suite]=await together(()=>recheck(lab,merged,tests,'merged'),()=>existing(merged))
+    let [{kept,failed,times},suite]=await together(()=>recheck(lab,merged,tests,'merged'),()=>existing(merged))
+    if(tests.length)tell('Tester',timing(times,kept.length))
     // A failure beside the browser tests counts only if it repeats alone.
     if(suite.status==='failed'&&kept.length+failed.length)suite=await existing(merged)
     return {files,kept,failed,suite,lab,merged,order:tests}
@@ -377,6 +389,7 @@ async function cycle(){
   if(engineering)detectTests(base,files,profile)
   const web=isWeb(profile,files)
   if(pool&&poolFor!==signature(profile)){pool.close();pool=undefined}
+  pool?.trim()
   if(web&&profile.serve&&profile.reuse&&!pool){pool=createPool({root:desk,dir,profile:()=>profile,track,tell});poolFor=signature(profile)}
   {
     if(web)await open()
@@ -393,8 +406,12 @@ async function cycle(){
       // The start that was found stopped working. Look again on the next round.
       if(found.serve&&/failed readiness/.test(e.message))save(root+'/setup.json',{...read(root+'/setup.json'),key:''})
       if(e.idle){resting=e.until;note('Waiting',e.message)}
-      else{failure=e;held=!!e.held}if(ending||e.provider||!current())throw e;if(failure)note('Blocked',e.message)}
+      else{failure=e;held=!!e.held}
+      // Finished work can ship without the model, so a person's Ship goes through.
+      if(ending||!current()||e.provider&&!fs.existsSync(desk+'/finish.json'))throw e
+      if(failure)note('Blocked',e.message)}
     if(delivery)await deliver(delivery,env,mirror)
+    if(failure?.provider)throw failure
     if(failure)console.error(new Date(),failure.stack)
     return
   }
@@ -406,8 +423,12 @@ records.sync()
 try{
   do{
     const before=calls
-    let provider=false
-    try{await cycle()}catch(e){if(!ending){provider=!!e.provider;note('Blocked',e.message);console.error(new Date(),e.stack)}}
+    let provider=false,limit
+    try{await cycle()}catch(e){if(!ending){
+      provider=!!e.provider;limit=e.limit?e.until||Infinity:undefined
+      // An outage says nothing about the item, so it does not count as an interruption of it.
+      if(provider)change(root,b=>{for(const i of b.items)if(i.status==='active'&&owner(i)===session)i.starts=Math.max(0,(i.starts||0)-1)})
+      note('Blocked',e.message);console.error(new Date(),e.stack)}}
     finally{
       remaining=0
       if(!ending)records.sync()
@@ -422,15 +443,16 @@ try{
     fs.rmSync(desk+'/checkpoint.json',{force:true})
     if(state.phase==='Waiting'&&resting){
       trouble=undefined;idle=0
-      const until=Date.now()+600000
-      while(!ending&&!leaving()&&!resting()&&Date.now()<until&&!['retry','finish'].some(f=>fs.existsSync(desk+'/'+f+'.json')))await wait(1000)
+      const until=Date.now()+600000,quiet=Date.now()+120000
+      while(!ending&&!leaving()&&!resting()&&Date.now()<until&&!['retry','finish'].some(f=>fs.existsSync(desk+'/'+f+'.json'))){if(Date.now()>quiet)pool?.rest();await wait(1000)}
       fs.rmSync(desk+'/retry.json',{force:true})
       continue
     }
     // Rounds follow each other directly. Only back off when the model service is
     // failing or a round could not do anything, to avoid a busy loop.
     idle=provider||calls===before||['Covered','Skipped'].includes(state.phase)?idle+1:0
-    const pause=provider||calls===before?Math.min(300,5*2**Math.min(idle-1,6)):idle>2?Math.min(300,5*2**Math.min(idle-3,6)):0
+    // Budget comes back at a known time or when a person raises it, so ask rarely.
+    const pause=limit?Math.round(Math.min(1800,Math.max(60,(limit-Date.now())/1000+30))):provider||calls===before?Math.min(300,5*2**Math.min(idle-1,6)):idle>2?Math.min(300,5*2**Math.min(idle-3,6)):0
     // A long outage is reported once, not on every attempt.
     const failure=provider||pause&&state.phase==='Blocked'?state.detail.replace(/\d+/g,'#'):''
     trouble=state.phase==='Blocked'?{text:state.detail,since:failure===outage&&trouble?.since||Date.now(),tries:failure===outage&&trouble?trouble.tries+1:1}:undefined
@@ -445,7 +467,10 @@ try{
       const version=()=>fs.statSync(root+'/backlog.json',{throwIfNoEntry:false})?.mtimeMs,seen=version()
       const fresh=()=>held?version()!==seen:claimable(root,load(root),session)||fs.existsSync(desk+'/finish.json')||session>1&&!needed(root,session)
       const again=()=>fs.existsSync(desk+'/retry.json')
-      while(!ending&&!again()&&Date.now()<until&&(provider||!fresh()))await wait(Math.min(1000,Math.max(1,until-Date.now())))
+      // Ship ends a wait for the model once. If it could not ship, the wait goes on.
+      const began=Date.now(),ship=()=>provider&&fs.statSync(desk+'/finish.json',{throwIfNoEntry:false})?.mtimeMs>began
+      const quiet=Date.now()+120000
+      while(!ending&&!again()&&!ship()&&Date.now()<until&&(provider||!fresh())){if(Date.now()>quiet)pool?.rest();await wait(Math.min(1000,Math.max(1,until-Date.now())))}
       if(again()){fs.rmSync(desk+'/retry.json',{force:true});idle=0}
     }
   }while(!ending)

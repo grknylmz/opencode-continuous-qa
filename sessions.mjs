@@ -58,6 +58,7 @@ export function needed(root,n){
   return own.some(i=>i.status==='verified')&&!own.some(i=>i.status==='ready')
 }
 // Why another session cannot start now, if there is a reason.
+const room=dir=>{try{const s=fs.statfsSync(dir);return s.bavail*s.bsize}catch{return Infinity}}
 export function refused(root,p){
   const gb=1024**3,servers=p.reuse||read(root+'/setup.json').found?.reuse
   const need=Number(p.sessionMemoryGB)>0?Number(p.sessionMemoryGB):servers?10:2
@@ -65,4 +66,11 @@ export function refused(root,p){
   // macOS keeps files in free memory, so only its own measure tells what is left.
   if(process.platform==='darwin')try{free=os.totalmem()*Number(execFileSync('/usr/sbin/sysctl',['-n','kern.memorystatus_level'],{encoding:'utf8',timeout:1500}))/100}catch{return}
   if(free<need*gb)return 'Waits for free memory. It needs about '+need+' GB and '+Math.floor(free/gb)+' GB are free.'
+  // How much is swapped out says little, because macOS leaves it there for days.
+  // It matters when the system is out of memory, or when the disk has no room for more.
+  if(process.platform==='darwin')try{
+    if(Number(execFileSync('/usr/sbin/sysctl',['-n','kern.memorystatus_vm_pressure_level'],{encoding:'utf8',timeout:1500}))>=4)return 'Waits for free memory. The computer has none left right now.'
+  }catch{}
+  const disk=room(root)
+  if(disk<need*gb)return 'Waits for free disk space. Memory moves there when it runs short. It needs about '+need+' GB and '+Math.floor(disk/gb)+' GB are free.'
 }

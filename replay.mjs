@@ -88,14 +88,16 @@ export async function replayPatch(dir,folder){
       const previous=parent===base?before:await lab.measure(parent,'parent')
       const after=await lab.measure(target,'patched')
       const feature=read(source+'/proof.json',[])[0]?.feature?'feature':undefined
-      guard(before.metrics,after.metrics,feature)
+      // An improvement that was asked for is new behavior too.
+      const plan=read(source+'/plan.json'),added=feature||(plan.kind==='improvement'&&!plan.lane&&report.actions.some(a=>a.status==='passed'&&a.role==='builder')?'feature':undefined)
+      guard(before.metrics,after.metrics,added)
       // The start page of a new server can differ from the long-running one of the original round.
       if(!pool)guard(report.after,after.metrics)
       const gains=[]
       for(const action of report.actions.filter(a=>a.status==='passed')){
         if(action.role==='builder'){
           if(report.proofHash||!report.carried){
-            unbuilt=feature!==undefined
+            unbuilt=added!==undefined
             const ok=report.suiteFailed?await onCopy(parent,'suite',async cwd=>(await suite(cwd))):(await lab.play(parent,tests[0],'before')).ok
             unbuilt=false
             if(ok)throw Error('Reported failure did not reproduce')
