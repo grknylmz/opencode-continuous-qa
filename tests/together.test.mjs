@@ -58,7 +58,7 @@ test('the panel selects items, starts them together and says why one waits',t=>{
   const draw=(data,picked)=>{
     const words=[],boxes=[],buttons=[],acts=[]
     const ui=new Proxy({},{get:(_,k)=>k==='text'?x=>words.push(x):k==='checkbox'?p=>boxes.push(p):k==='button'?p=>buttons.push(p):(p,kids)=>kids})
-    floor(ui,data,{width:900,page:'floor',tab:'backlog',picked},(...x)=>acts.push(x))
+    floor(ui,data,{width:900,page:'floor',drawer:'work',tab:'backlog',picked},(...x)=>acts.push(x))
     return {words:words.join('\n'),boxes,buttons,acts,button:x=>buttons.find(p=>x.test(p.text))}
   }
   const s=snapshot(dir),none=draw(s,[])

@@ -95,11 +95,11 @@ test('the panel shows every session and the chosen one in full',t=>{
   assert.deepEqual(one.seats.open.map(x=>x.item?.title||x.refused),['First','Second','Waits for free memory.'])
   assert.ok(watched.has('ses_builder')&&watched.has('ses_designer'),'the live text of both is collected')
   assert.match(describeTeam(dir),/Session 2: Designer/)
-  const words=[],pressed=[],node=(p={},kids)=>{if(/^(seat|count)-/.test(p.key))pressed.push([p.key,p.onPress]);return kids}
-  const ui=new Proxy({},{get:(_,k)=>k==='text'?(x=>words.push(x)):k==='button'?(p=>words.push(p.text)):node})
+  const words=[],pressed=[],node=(p={},kids)=>{if(/^(seat-|fewer)/.test(p.key))pressed.push([p.key,p.onPress]);return kids}
+  const ui=new Proxy({},{get:(_,k)=>k==='text'?(x=>words.push(x)):k==='button'?(p=>words.push(p.text)):k==='iconButton'?(p=>node(p)):node})
   const acts=[];for(const d of [one,two,three])floor(ui,d,{width:900,page:'floor'},(...a)=>acts.push(a))
-  assert.ok(words.includes('Second')&&words.includes('Waits for free memory.')&&words.includes('Session 3 has not started yet'))
-  pressed.find(x=>x[0]==='seat-2')[1]();pressed.find(x=>x[0]==='count-1')[1]();assert.deepEqual(acts,[['seat',2],['sessions',{count:1}]])
+  assert.ok(words.includes('Second')&&words.includes('Waits for free memory.'))
+  pressed.find(x=>x[0]==='seat-2')[1]();pressed.find(x=>x[0]==='fewer')[1]();assert.deepEqual(acts,[['seat',2],['sessions',{count:2}]])
 })
 test('a problem that holds every session is told once, above the stacks',()=>{
   const why='The model account has reached its limit.',node=(p={},kids)=>kids

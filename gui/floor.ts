@@ -43,121 +43,173 @@ const squash = (log: Any[]) => log.reduce((out: Any[], e) => {
   return out
 }, [])
 
+// A kit that draws everything k times as large. The numbers change, not the
+// picture, so text stays sharp and presses land where they should.
+const sized = ["w", "h", "minW", "minH", "maxW", "maxH", "pad", "px", "py", "pt", "pr", "pb", "pl", "mt", "mr", "mb", "ml", "gap", "radius", "clip", "size", "lineHeight", "tracking"]
+const zoomed = (ui: Any, k: number): Any => {
+  const by = (p: Any = {}) => {
+    const out = { ...p }
+    for (const x of sized) if (typeof out[x] === "number") out[x] *= k
+    if (p.pin) out.pin = Object.fromEntries(Object.entries(p.pin).map(([x, v]) => [x, (v as number) * k]))
+    return out
+  }
+  const box = (name: string) => (p: Any, kids?: Any) => ui[name](by(p), kids), named = (name: string) => (x: Any, p: Any = {}) => ui[name](x, by({ size: 13, ...p }))
+  return { row: box("row"), col: box("col"), box: box("box"), spacer: box("spacer"), surface: box("surface"), text: named("text"), icon: named("icon") }
+}
+// The canvas has a dot every 24 points. Cards sit on it and snap to it.
+const step = 24, cardW = 336, cardH = 344, above = 52, stackH = 468
+const least = 0.4, largest = 1.6
+
 export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => void): Any {
   const now = d.now || Date.now(), width = s.width || 900, narrow = width < 560, calm = s.calm === true, pad = narrow ? 18 : 36
   const move = (x: string) => calm ? undefined : x
   const cover = { left: 0, top: 0, right: 0, bottom: 0 }
-  const say = (t: string, x: Any = {}) => ui.text(t, { size: 14, lineHeight: 21, color: "text-base", wrap: true, ...x })
-  const quiet = (t: string, x: Any = {}) => ui.text(t, { size: 13, color: "text-weak", ...x })
+  const kit = (ui: Any) => ({
+    say: (t: string, x: Any = {}) => ui.text(t, { size: 14, lineHeight: 21, color: "text-base", wrap: true, ...x }),
+    quiet: (t: string, x: Any = {}) => ui.text(t, { size: 13, color: "text-weak", ...x }),
+    tile: (id: string, size: number, on: boolean, color = crew[id].color) => ui.box({ w: size, h: size, radius: size * 0.32, center: true, shrink: false, fill: on ? color : "surface-3" }, [ui.icon("sf-" + id, { size: Math.round(size * 0.54), color: on ? "#FFFFFF" : "icon-weak" })]),
+  })
+  const { say, quiet, tile } = kit(ui)
   const title = (t: string) => ui.text(t, { size: 15, weight: "semibold", color: "text-strong" })
   const press = (label: string, name: string, x: Any = {}) => ui.button({ text: label, size: "small", variant: x.variant || "neutral", disabled: x.disabled, key: "b-" + name + (x.id || ""), onPress: () => act(name, x.data) })
   const dot = (color: string, live = false) => ui.box({ w: 8, h: 8, radius: 4, fill: color, shrink: false, loop: live ? move("blink:1.8:0.3") : undefined })
-  const tile = (id: string, size: number, on: boolean, color = crew[id].color) => ui.box({ w: size, h: size, radius: size * 0.32, center: true, shrink: false, fill: on ? color : "surface-3" }, [ui.icon("sf-" + id, { size: Math.round(size * 0.54), color: on ? "#FFFFFF" : "icon-weak" })])
   const notice = (key: string, color: string, children: Any[]) => ui.row({ key, gap: 12, align: "center", wrap: narrow, w: "full", radius: 14, clip: 14, px: 16, py: 13 }, [ui.box({ pin: cover, fill: color, opacity: 0.12 }), ...children])
 
   // What is going on, in one sentence -------------------------------------------
   const on = d.running, team = d.mode === "team", paused = d.mode === "paused", trouble = team && d.trouble
-  const at = d.item ? line.findIndex((x) => x[0] === d.station) : -1, step = line[at], next = d.nextRun ? new Date(d.nextRun).getTime() - now : 0
+  const at = d.item ? line.findIndex((x) => x[0] === d.station) : -1, phase = line[at], next = d.nextRun ? new Date(d.nextRun).getTime() - now : 0
   const lead = s.agent || Object.keys(crew).find((id) => id !== "tester" && d.agents[id]?.state === "working") || (d.agents.tester?.state === "working" ? "tester" : null)
-  const accent = trouble ? amber : !on ? "#8A94A6" : step || lead ? blue : green
+  const accent = trouble ? amber : !on ? "#8A94A6" : phase || lead ? blue : green
   const spent = d.since && on ? clock(now - d.since) : ""
   const [state, headline, below]: Any[] = trouble ? [next > 0 ? "On hold" : "Trying again", "Something is in the way", trouble.text]
     : !team && !paused ? ["Stopped", "Ready when you are", "Type /factory and what you want to achieve in the chat."]
     : paused ? ["Paused", d.item ? d.item.title : "Taking a break", ""]
     : !on ? ["Starting", d.seat > 1 ? "Session " + d.seat + " has not started yet" : "Getting ready", d.seat > 1 ? d.detail || "It starts once the session before it is up." : ""]
     : d.phase === "Waiting" ? ["Waiting", "Waiting for the other session", d.detail || ""]
-    : d.item ? [step ? step[3] : "Preparing", d.item.title, ""]
+    : d.item ? [phase ? phase[3] : "Preparing", d.item.title, ""]
     : d.phase === "Covered" ? ["Watching", "All done for now", "New work starts by itself when the project changes."]
     : d.agents.scout?.state === "working" ? ["Exploring", "Looking for the next task", ""]
     : ["Preparing", "Getting the project ready", d.detail || ""]
+  const controls = [
+    team && press("Pause", "pause", { variant: "ghost" }),
+    paused && press("Resume", "resume", { variant: "primary" }),
+    (team || paused) && press("Stop", "stop", { variant: "ghost" }),
+  ]
   const top = ui.row({ key: "top", gap: 10, align: "center", w: "full" }, [
     ui.icon("sf-factory", { size: 20, color: "text-strong", shrink: false }),
     ui.text(d.project, { size: 14, weight: "semibold", color: "text-strong", truncate: true, help: d.directory }),
     !narrow && d.model && quiet(String(d.model).split("/").pop()!.split("#")[0], { truncate: true, help: many(d.calls || 0, "model call") + " today" }),
     ui.spacer({ grow: 1 }),
-    team && press("Pause", "pause", { variant: "ghost" }),
-    paused && press("Resume", "resume", { variant: "primary" }),
-    (team || paused) && press("Stop", "stop", { variant: "ghost" }),
+    ...controls,
   ])
   const chip = (key: string, label: string, chosen: boolean, press: () => void, count?: Any) => ui.row({ key, gap: 7, align: "center", px: 12, py: 7, radius: 10, fill: chosen ? "surface-3" : undefined, hover: "surface-hover", onPress: press }, [
     ui.text(label, { size: 14, weight: chosen ? "semibold" : "regular", color: chosen ? "text-strong" : "text-weak", noWrap: true }),
     count > 0 && quiet(String(count), { tabular: true }),
   ])
   const status = s.page === "status"
-  const pages = ui.row({ key: "pages", gap: 4, w: "full" }, [chip("page-floor", "Floor", !status, () => act("page", "floor")), chip("page-status", "Status", status, () => act("page", "status"))])
-  const goal = d.goal && ui.row({ gap: 8, align: "start", w: "full" }, [quiet("Goal", { weight: "semibold", lineHeight: 20, shrink: false }), quiet(d.goal, { lineHeight: 20, wrap: true, maxLines: 2, grow: 1, help: d.goal })])
-  const hero = ui.col({ key: "hero", gap: narrow ? 10 : 12, w: "full", pt: narrow ? 14 : 26, pb: 4 }, [
-    ui.row({ gap: 9, align: "center" }, [dot(accent), ui.text(state, { size: 14, weight: "semibold", color: "text-strong" })]),
-    ui.text(headline, { size: narrow ? 25 : 34, lineHeight: narrow ? 31 : 41, weight: "bold", tracking: -0.6, color: "text-strong", wrap: true, maxLines: 3 }),
-    below && say(below, { size: 15, lineHeight: 23, maxLines: 5, selectable: true }),
-    goal,
-  ])
-
-  // Stacks. Every session is a pile of cards with the working agent on top. A free
-  // place shows where the next session goes. -----------------------------------------
-  const seats: Any = d.seats || { count: 1, most: 1, open: [] }, wide = 1240, space = 18
-  const across = Math.floor((Math.min(wide, width - 10) - pad * 2 - space * (seats.most - 1)) / seats.most), column = across < 230, full = seats.open.some((x: Any) => x.live && x.item), tall = full ? 344 : 184
+  const pages = ui.row({ key: "pages", gap: 4, shrink: false }, [chip("page-floor", "Floor", !status, () => act("page", "floor")), chip("page-status", "Status", status, () => act("page", "status"))])
+  // The canvas. Every session is a pile of cards with the working agent on top, tied
+  // to the step before and the one after. A free place shows where the next one goes.
+  const seats: Any = d.seats || { count: 1, most: 1, open: [] }
   const busy = seats.open.filter((x: Any) => x.live && x.item && !x.trouble).length
-  const head = ui.row({ key: "head", gap: 16, align: "center", wrap: true, w: "full", pt: narrow ? 6 : 12 }, [
-    ui.col({ gap: 5, grow: 1, minW: narrow ? 240 : 320 }, [ui.text(paused ? "Paused" : busy ? many(busy, "item") + " in production" : trouble ? "On hold" : headline, { size: narrow ? 21 : 24, lineHeight: narrow ? 27 : 31, weight: "bold", tracking: -0.5, color: "text-strong", wrap: true, maxLines: 2 }), goal]),
-    seats.most > 1 && ui.row({ gap: 3, align: "center", pad: 3, pl: 12, radius: 13, fill: "surface-1", border: "border-weak", shrink: false }, [
-      quiet("Parallel sessions", { noWrap: true, mr: 5, help: "Each session builds an item of its own. More sessions use more memory and more model calls." }),
-      ...Array.from({ length: seats.most }, (_, i) => chip("count-" + (i + 1), String(i + 1), seats.count === i + 1, () => act("sessions", { count: i + 1 }))),
-    ]),
-  ])
+  const summary = paused ? "Paused" : !team ? headline : busy ? many(busy, "item") + " in production" : trouble ? "On hold" : headline
   const held = trouble && notice("trouble", amber, [
     ui.col({ gap: 3, grow: 1, minW: 160 }, [title("Something is in the way"), say(trouble.text, { maxLines: 5, selectable: true }), quiet([many(trouble.tries, "attempt") + " since " + time(trouble.since), next > 0 ? "next in " + clock(next) : ""].filter(Boolean).join("  ·  "), { tabular: true, wrap: true })]),
     press(next > 0 ? "Try again now" : "Trying again", "retry", { variant: "primary", disabled: !on || next <= 0 }),
   ])
-  const thread = (key: string) => ui.col({ key, gap: 4, h: 20, align: "center", justify: "center", w: "full" }, [0, 1, 2].map(() => ui.box({ w: 2, h: 2, radius: 1, fill: "icon-weak" })))
-  const tag = (key: string, icon: string, label: string, color?: string) => ui.row({ key, w: "full", justify: "center" }, [ui.row({ gap: 7, align: "center", h: 32, px: 12, radius: 10, clip: 10, fill: "surface-1", border: "border-base" }, [color && ui.box({ pin: cover, fill: color, opacity: 0.12 }), ui.icon(icon, { size: 15, color: color || "icon-weak", shrink: false }), ui.text(label, { size: 13, weight: "medium", color: color ? "text-strong" : "text-weak", noWrap: true })])])
-  const stack = (x: Any) => {
+  const open: Any[] = seats.open.length ? seats.open : [{ n: 1, live: false, agents: [], lines: [] }]
+  const more = (team || paused) && seats.count < seats.most && open.length < seats.most
+  const places = open.length + (more ? 1 : 0), room = Math.max(200, width - pad * 2)
+  const wideOf = (n: number) => n * (cardW + step) - step
+  let across = places
+  while (across > 1 && room / wideOf(across) < 0.75) across--
+  const home = (i: number): number[] => [(i % across) * (cardW + step), Math.floor(i / across) * (stackH + step)]
+  const spots: Any = s.spots || {}, spotOf = (i: number): number[] => (open[i] && spots[open[i].n]) || home(i)
+  const all = Array.from({ length: places }, (_, i) => spotOf(i))
+  const left = Math.min(...all.map((x) => x[0])), high = Math.min(...all.map((x) => x[1])), span = Math.max(...all.map((x) => x[0])) + cardW - left
+  // Without a view of your own, everything is centered and as large as fits.
+  const fitted = Math.max(least, Math.min(1, room / span))
+  const view: Any = s.view || { k: fitted, x: (width - span * fitted) / 2 - left * fitted, y: step - high * fitted }
+  const k: number = view.k
+  const zoom = (to: number, x = width / 2, y = 200) => {
+    const next = Math.max(least, Math.min(largest, to))
+    act("view", { k: next, x: x - (x - view.x) * next / k, y: y - (y - view.y) * next / k })
+  }
+  const stack = (x: Any, spot: number[]) => {
+    const big = zoomed(ui, k), { say, quiet, tile } = kit(big), ui1 = ui
+    return ((ui: Any) => {
+    const thread = (key: string) => ui.col({ key, gap: 3, h: 20, align: "center", justify: "center", w: "full" }, [0, 1, 2].map(() => ui.box({ w: 1.5, h: 4, fill: "icon-weak" })))
+    const tag = (key: string, icon: string, label: string, color?: string) => ui.row({ key, w: "full", justify: "center" }, [ui.row({ gap: 7, align: "center", h: 32, px: 12, radius: 10, clip: 10, fill: "surface-1", border: "border-base" }, [color && ui.box({ pin: cover, fill: color, opacity: 0.12 }), ui.icon(icon, { size: 15, color: color || "icon-weak", shrink: false }), ui.text(label, { size: 13, weight: "medium", color: color ? "text-strong" : "text-weak", noWrap: true })])])
     const i = x.live && x.item ? line.findIndex((l) => l[0] === x.station) : -1, a = x.agent, who = a?.id || (i < 0 ? null : line[i][2]), item = x.item || x.held, chosen = x.n === d.seat
-    const [name, about]: Any[] = !x.live ? [x.held ? "Paused" : paused ? "Paused" : "Not started", x.refused || (paused ? "Resume to go on." : x.detail || "Starts soon.")]
+    const [name, about]: Any[] = !team && !paused ? ["Stopped", "Type /factory and what you want to achieve in the chat."]
+      : !x.live ? [paused ? "Paused" : "Not started", x.refused || (paused ? "Resume to go on." : x.detail || "Starts soon.")]
       : x.trouble ? ["On hold", trouble && (x.problem || x.detail) === trouble.text ? "Waits for the problem above." : x.problem || x.detail || ""]
       : who ? [crew[who].name, a ? a.live || a.text || crew[who].job : line[i] ? line[i][3] : ""]
       : x.phase === "Covered" ? ["Watching", "New work starts by itself when the project changes."]
       : [x.phase === "Waiting" ? "Waiting" : "Preparing", x.detail || "Getting ready"]
     const said = (x.lines || []).filter((e: Any) => e.text !== about).slice(-2), live = x.live && !x.trouble && !!who, before = line[i - 1], after = line[i + 1]
-    const card = ui.col({ key: "card", w: "full", h: column ? undefined : tall, gap: 13, pad: 18, radius: 16, fill: "surface-1", border: chosen && seats.open.length > 1 ? blue : "border-base", clip: 16 }, [
+    const card = ui.col({ key: "card", w: "full", h: cardH, gap: 13, pad: 18, radius: 16, fill: "surface-1", border: chosen && open.length > 1 ? blue : "border-base", clip: 16 }, [
       ui.row({ key: "work", gap: 10, align: "center", w: "full" }, [
         ui.box({ px: 7, py: 3, radius: 6, fill: "surface-3", shrink: false }, [ui.text(two(x.n), { size: 12, mono: true, weight: "semibold", color: "text-base" })]),
         item ? ui.box({ key: "open-" + item.id, grow: 1, minW: 0, radius: 6, hover: "surface-hover", help: item.title, onPress: () => act("item", item.id) }, [ui.text(item.title, { size: 14, weight: "semibold", color: "text-strong", truncate: true })]) : ui.box({ key: "none", grow: 1, minW: 0 }, [ui.text("Session " + x.n, { size: 14, weight: "semibold", color: "text-strong", truncate: true })]),
+        // The grip moves with the pointer, so each step starts where the card was last drawn.
+        ui.box({ key: "grip", w: 28, h: 26, shrink: false, center: true, radius: 6, hover: "surface-hover" }, [ui.icon("sf-grip", { size: 16, color: "icon-weak" }), ui.surface({ key: "hold", pin: cover, w: 28, h: 26, cursor: "grab", label: "Move session " + x.n,
+          onPointerDown: (e: Any) => { if (e.button === "left") act("grab", { n: x.n, x: e.x, y: e.y }) },
+          onPointerMove: (e: Any) => { if (s.grab?.n === x.n) e.buttons & 1 ? act("spots", { ...spots, [x.n]: [spot[0] + (e.x - s.grab.x) / k, spot[1] + (e.y - s.grab.y) / k] }) : act("grab", null) },
+          onPointerUp: () => { if (s.grab?.n === x.n) { act("grab", null); act("spots", { ...spots, [x.n]: spot.map((v) => Math.round(v / step) * step) }) } } })]),
       ]),
       ui.row({ key: "who", gap: 12, align: "center", w: "full" }, [
         tile(who || "factory", 40, live || !!x.trouble, x.trouble ? amber : blue),
         ui.text(name, { size: 20, lineHeight: 26, weight: "bold", tracking: -0.4, color: "text-strong", truncate: true, grow: 1, minW: 0 }),
-        ...x.agents.filter((id: string) => crew[id] && id !== who).slice(0, 2).map((id: string) => ui.box({ key: "p-" + id, help: crew[id].name, shrink: false }, [tile(id, 24, true, blue)])),
+        ...(x.agents || []).filter((id: string) => crew[id] && id !== who).slice(0, 2).map((id: string) => ui.box({ key: "p-" + id, help: crew[id].name, shrink: false }, [tile(id, 24, true, blue)])),
         live && (a?.since || x.since) && quiet(clock(now - (a?.since || x.since)), { tabular: true, noWrap: true, shrink: false }),
       ]),
-      say(about, { lineHeight: 20, maxLines: column ? 3 : 2, h: column ? undefined : 40 }),
-      (said.length > 0 || live && full && !column) && ui.col({ key: "said", gap: 6, w: "full", h: column ? undefined : 94, pad: 11, radius: 10, clip: 10, fill: "surface-2" }, said.length ? said.map((e: Any, n: number) => ui.text(e.text, { key: "e" + e.at + n, size: 12, lineHeight: 17, mono: true, color: n === said.length - 1 ? "text-base" : "text-weak", wrap: true, maxLines: 2 })) : [ui.text("No events yet", { size: 12, lineHeight: 17, mono: true, color: "text-weak" })]),
+      say(about, { lineHeight: 20, maxLines: 2, h: 40 }),
+      ui.col({ key: "said", gap: 6, w: "full", h: 94, pad: 11, radius: 10, clip: 10, fill: "surface-2" }, said.length ? said.map((e: Any, n: number) => ui.text(e.text, { key: "e" + e.at + n, size: 12, lineHeight: 17, mono: true, color: n === said.length - 1 ? "text-base" : "text-weak", wrap: true, maxLines: 2 })) : [ui.text(live ? "Its steps appear here" : "Nothing in production", { size: 12, lineHeight: 17, mono: true, color: "text-weak" })]),
       ui.spacer({ grow: 1 }),
-      i >= 0 && ui.row({ key: "bars", gap: 4, w: "full" }, line.map(([id], n) => ui.box({ key: id, grow: 1, h: 4, radius: 2, clip: 2, fill: n < i ? green : n === i ? (x.trouble ? amber : blue) : "surface-3" }, [n === i && live && ui.box({ pin: { left: -40, top: 0, bottom: 0 }, w: 40, h: 4, fill: "#FFFFFF", opacity: 0.6, loop: move("slide:1.8:160:0") })]))),
-      i >= 0 && ui.row({ key: "foot", gap: 8, w: "full" }, [quiet(a?.steps ? "Browser step " + (a.step || 0) + " of " + a.steps : [line[i][1], x.attempt > 1 ? "attempt " + x.attempt : "", x.ending ? "ends after this item" : ""].filter(Boolean).join("  ·  "), { tabular: true, truncate: true, grow: 1, minW: 0 }), quiet("Stage " + (i + 1) + " of " + line.length, { tabular: true, noWrap: true, shrink: false })]),
+      ui.row({ key: "bars", gap: 4, w: "full" }, line.map(([id], n) => ui.box({ key: id, grow: 1, h: 4, radius: 2, clip: 2, fill: n < i ? green : n === i ? (x.trouble ? amber : blue) : "surface-3" }, [n === i && live && ui.box({ pin: { left: -40, top: 0, bottom: 0 }, w: 40, h: 4, fill: "#FFFFFF", opacity: 0.6, loop: move("slide:1.8:160:0") })]))),
+      ui.row({ key: "foot", gap: 8, w: "full" }, [quiet(i < 0 ? "No item yet" : a?.steps ? "Browser step " + (a.step || 0) + " of " + a.steps : [line[i][1], x.attempt > 1 ? "attempt " + x.attempt : "", x.ending ? "ends after this item" : ""].filter(Boolean).join("  ·  "), { tabular: true, truncate: true, grow: 1, minW: 0 }), i >= 0 && quiet("Stage " + (i + 1) + " of " + line.length, { tabular: true, noWrap: true, shrink: false })]),
     ])
     const pile = ui.box({ key: "pile", w: "full", pb: 14 }, [
-      i >= 0 && ui.box({ pin: { left: 18, right: 18, top: 40, bottom: 0 }, radius: 16, fill: "surface-1", border: "border-weak" }),
-      i >= 0 && ui.box({ pin: { left: 9, right: 9, top: 20, bottom: 7 }, radius: 16, fill: "surface-1", border: "border-base" }),
+      ui.box({ pin: { left: 18, right: 18, top: 40, bottom: 0 }, radius: 16, fill: "surface-1", border: "border-weak" }),
+      ui.box({ pin: { left: 9, right: 9, top: 20, bottom: 7 }, radius: 16, fill: "surface-1", border: "border-base" }),
       card,
     ])
     // Checks only reach the Builder if they find something.
-    const follows = i < 0 ? "" : !after ? "Then shipped" : after[0] === "build" && x.kind === "check" ? "Builder, if needed" : "Next: " + crew[after[2]].name
-    return ui.col({ key: "seat-" + x.n, gap: 0, w: column ? "full" : across, shrink: false, layout: !calm, enter: move("fade scale"), onPress: () => act("seat", x.n) }, column ? [pile] : [
-      i < 0 ? ui.box({ key: "above", h: full ? 32 : 0 }) : x.rework > 0 && i < 4 ? tag("above", "sf-retry", "Sent back " + (x.rework === 1 ? "once" : x.rework + " times"), amber) : before ? tag("above", "sf-check", before[1] + " done", green) : tag("above", "sf-factory", "From the backlog"),
-      i < 0 ? ui.box({ key: "t1", h: full ? 20 : 0 }) : thread("t1"), pile, i < 0 ? null : thread("t2"), follows && tag("below", after ? "sf-" + after[2] : "sf-check", follows),
+    const follows = i < 0 ? "Next: Planner" : !after ? "Then shipped" : after[0] === "build" && x.kind === "check" ? "Builder, if needed" : "Next: " + crew[after[2]].name
+    return ui1.col({ key: "seat-" + x.n, gap: 0, pin: { left: view.x + spot[0] * k, top: view.y + spot[1] * k }, w: cardW * k, enter: move("fade scale"), onPress: () => act("seat", x.n) }, [
+      x.rework > 0 && i >= 0 && i < 4 ? tag("above", "sf-retry", "Sent back " + (x.rework === 1 ? "once" : x.rework + " times"), amber) : before ? tag("above", "sf-check", before[1] + " done", green) : tag("above", "sf-factory", i < 0 && d.counts.backlog ? d.counts.backlog + " in the backlog" : "From the backlog"),
+      thread("t1"), pile, thread("t2"), tag("below", i < 0 ? "sf-planner" : after ? "sf-" + after[2] : "sf-check", follows),
     ])
+    })(big)
   }
-  const free = (n: number, first: boolean) => ui.col({ key: "free-" + n, w: column ? "full" : across, shrink: false, pt: column || !full ? 0 : 52, opacity: first ? 1 : 0.45 }, [
-    ui.box({ key: first ? "add-session" : "later", w: "full", h: column ? 64 : tall, radius: 16, center: true, hover: first ? "surface-hover" : undefined, ...(first ? { role: "button", label: "Add session", onPress: () => act("sessions", { count: seats.count + 1 }) } : {}) }, [
-      ui.canvas({ pin: { left: 0, top: 0 }, w: column ? width - 10 - pad * 2 : across, h: column ? 64 : tall, shapes: [{ kind: "rect", rect: [1, 1, (column ? width - 10 - pad * 2 : across) - 2, (column ? 64 : tall) - 2], radius: 16, stroke: "border-strong", strokeWidth: 1.4, dash: [6, 6] }] }),
-      first && ui.row({ gap: 9, align: "center" }, [ui.icon("sf-plus", { size: 18, color: "text-base" }), ui.text("Add session", { size: 14, weight: "semibold", color: "text-base", noWrap: true })]),
-    ]),
+  const free = (spot: number[]) => ui.box({ key: "add-session", pin: { left: view.x + spot[0] * k, top: view.y + (spot[1] + above) * k }, w: cardW * k, h: cardH * k, radius: 16 * k, center: true, hover: "surface-hover", role: "button", label: "Add session", onPress: () => act("sessions", { count: seats.count + 1 }) }, [
+    ui.canvas({ pin: { left: 0, top: 0 }, w: cardW * k, h: cardH * k, shapes: [{ kind: "rect", rect: [1, 1, cardW * k - 2, cardH * k - 2], radius: 16 * k, stroke: "border-strong", strokeWidth: 1.4, dash: [6, 6] }] }),
+    ui.row({ gap: 9, align: "center" }, [ui.icon("sf-plus", { size: 18, color: "text-base" }), ui.text("Add session", { size: 14, weight: "semibold", color: "text-base", noWrap: true })]),
   ])
-  const spare = seats.count < seats.most ? Math.max(0, seats.most - seats.open.length) : 0
-  const stacks = ui.box({ key: "stacks", w: "full" }, [
-    !column && ui.canvas({ key: "grid", pin: { left: -Math.max(pad, (width - wide) / 2 + pad), top: 0 }, w: width, h: full ? 456 : tall, shapes: Array.from({ length: full ? 19 : 8 }, (_, i) => ({ kind: "line", from: [12, 12 + i * 24], to: [width, 12 + i * 24], color: "border-strong", width: 1.8, cap: "round", dash: [0.1, 23.9] })) }),
-    (column ? ui.col : ui.row)({ gap: space, w: "full", align: "start" }, [...seats.open.map(stack), ...Array.from({ length: column ? Math.min(1, spare) : spare }, (_, k) => free(k, k === 0))])])
+  // Far out, every other dot is enough.
+  const every = step * k * (k < 0.7 ? 2 : 1), wrap = (v: number) => ((v % every) + every) % every
+  const dots = ui.canvas({ key: "grid", pin: { left: 0, top: 0 }, w: width, h: 2000, shapes: Array.from({ length: Math.ceil(2000 / every) }, (_, i) => ({ kind: "line", from: [wrap(view.x), wrap(view.y) + i * every], to: [width, wrap(view.y) + i * every], color: "border-strong", width: 1.8, cap: "round", dash: [0.1, every - 0.1] })) })
+  const bar = (key: string, pin: Any, children: Any[]) => ui.row({ key, pin, gap: 4, align: "center", h: 44, px: 6, radius: 14, fill: "surface-1", border: "border-base" }, children)
+  const small = (key: string, icon: string, label: string, onPress: () => void) => ui.iconButton({ key, icon, size: "small", label, help: label, onPress })
+  const moved = Object.keys(spots).length > 0
+  const board = ui.box({ key: "board", w: "full", grow: 1, minH: 0, clip: true }, [
+    dots,
+    ui.surface({ key: "pan", pin: cover, w: "full", h: "full", cursor: s.grab && !s.grab.n ? "grabbing" : "grab", label: "Canvas. Drag to move, scroll to look around, hold Command and scroll to zoom.",
+      onPointerDown: (e: Any) => { if (e.button === "left" || e.button === "middle") act("grab", { x: e.x, y: e.y, view }) },
+      onPointerMove: (e: Any) => { if (s.grab?.view) e.buttons & 5 ? act("view", { ...s.grab.view, x: s.grab.view.x + e.x - s.grab.x, y: s.grab.view.y + e.y - s.grab.y }) : act("grab", null) },
+      onPointerUp: () => { if (s.grab) act("grab", null) },
+      onScroll: (e: Any) => e.mod || e.ctrl ? zoom(k * Math.exp(-e.dy / 300), e.x, e.y) : act("view", { ...view, x: view.x - e.dx, y: view.y - e.dy }) }),
+    ...open.map((x: Any, i: number) => stack(x, spotOf(i))),
+    more && free(spotOf(open.length)),
+    bar("zoom", { left: narrow ? 10 : 20, bottom: 16 }, [small("fit", "sf-fit", "Fit everything", () => act("view", null)), small("out", "sf-minus", "Zoom out", () => zoom(k / 1.2)), ui.text(Math.round(k * 100) + "%", { size: 13, mono: true, color: "text-base", noWrap: true, w: 42 }), small("in", "sf-plus", "Zoom in", () => zoom(k * 1.2)), moved && !narrow && press("Tidy up", "spots", { variant: "ghost" })]),
+    seats.most > 1 && (team || paused) && bar("sessions", narrow ? { right: 10, bottom: 16 } : { left: Math.round(width / 2 - 88), bottom: 16 }, [
+      seats.count > 1 && small("fewer", "sf-minus", "Fewer sessions", () => act("sessions", { count: seats.count - 1 })),
+      ui.box({ px: 8, help: "Each session builds an item of its own. More sessions use more memory and more model calls." }, [ui.text(many(seats.count, "session"), { size: 13, weight: "semibold", color: "text-strong", noWrap: true })]),
+      seats.count < seats.most && small("further", "sf-plus", "More sessions", () => act("sessions", { count: seats.count + 1 })),
+    ]),
+    width >= 860 && ui.row({ key: "legend", pin: { right: 20, bottom: 29 }, gap: 14, align: "center" }, [["Done", green], ["Working", blue], ["On hold", amber]].map(([label, color]) => ui.row({ key: label, gap: 6, align: "center" }, [dot(color), quiet(label, { noWrap: true })]))),
+  ])
 
   // Agents ----------------------------------------------------------------------
   const spoken = (e: Any, i: number, last: boolean) => ui.row({ key: e.at + "-" + i, gap: 12, align: "start", w: "full" }, [
@@ -344,25 +396,37 @@ export function floor(ui: Any, d: Any, s: Any, act: (name: string, x?: Any) => v
     ...(i.attempts?.length ? attempt(i, i.attempts.find((a: Any) => a.n === i.attempt) || i.attempts[i.attempts.length - 1]) : [i.finished && quiet(i.dropped ? "Only the last " + (d.history?.limit || 20) + " finished items keep their agents, checks and screenshots." : "Agent history not recorded", { wrap: true, lineHeight: 20 })]),
   ])
 
-  const grid = (team || paused) && !status && !(s.item && d.selected)
   const cannot = team && !trouble && !waiting.length && d.setup?.untested
-  const floorPage = () => [
-    ...(team || paused ? [head, held, stacks] : [hero]),
-    lead && stage(lead),
-    d.delivery?.waiting && notice("waiting", amber, [say(d.delivery.waiting, { grow: 1 })]),
-    ask,
-    approve,
-    cannot && quiet("This project cannot run here, so changes are reviewed but not tested. " + d.setup.untested, { wrap: true, lineHeight: 20 }),
-    people, work,
+  const told = [
+    s.issue && notice("issue", red, [say(s.issue, { grow: 1 })]),
+    s.saved && notice("saved", green, [say("Saved to " + s.saved, { grow: 1, selectable: true })]),
   ]
+  if (!status && !(s.item && d.selected)) {
+    const news = [...told, held, d.delivery?.waiting && notice("waiting", amber, [say(d.delivery.waiting, { grow: 1 })]), ask, approve, cannot && quiet("This project cannot run here, so changes are reviewed but not tested. " + d.setup.untested, { wrap: true, lineHeight: 20 })].filter(Boolean)
+    const drawer = (id: string, label: string, count?: Any) => chip("drawer-" + id, label, s.drawer === id, () => act("drawer", s.drawer === id ? null : id), count)
+    // The canvas takes all the room that the bars above and below leave.
+    return ui.col({ w: "full", h: "full", fill: "bg-base", clip: true }, [
+      ui.col({ key: "bar", gap: 10, w: "full", px: narrow ? 14 : 20, py: 11, fill: "surface-1", border: "border-weak", shrink: false }, [
+        top,
+        ui.row({ key: "place", gap: 10, align: "center", w: "full" }, [pages, dot(accent, on && !trouble), ui.text(summary, { size: 14, weight: "semibold", color: "text-strong", noWrap: true, shrink: false }), !narrow && d.goal ? quiet(d.goal, { truncate: true, grow: 1, minW: 0, help: d.goal }) : null]),
+      ]),
+      // Always there, so that news never rebuilds the canvas below it.
+      ui.col({ key: "news", gap: 8, w: "full", px: narrow ? 10 : 20, pt: news.length ? 12 : 0, shrink: false }, news),
+      board,
+      ui.col({ key: "drawer", w: "full", fill: "surface-1", border: "border-weak", shrink: false }, [
+        ui.row({ key: "handles", gap: 4, align: "center", w: "full", px: narrow ? 8 : 16, py: 7 }, [drawer("work", "Work", d.counts.backlog), drawer("agents", "Agents")]),
+        s.drawer === "work" && ui.col({ key: "open-work", w: "full", h: 330, scrollY: true, px: narrow ? 6 : 16, pb: 14 }, [work]),
+        s.drawer === "agents" && ui.col({ key: "open-agents", gap: 14, w: "full", h: 330, scrollY: true, px: narrow ? 10 : 20, pb: 14 }, [people, lead ? stage(lead) : quiet("Nobody is working right now.")]),
+      ]),
+    ])
+  }
   return ui.col({ w: "full", h: "full", fill: "bg-base", scrollY: true, align: "center" }, [
     ui.box({ pin: { left: 0, top: 0, right: 0 }, h: 260, gradient: [accent, "bg-base"], angle: 180, opacity: 0.13 }),
-    ui.col({ gap: narrow ? 20 : 26, w: "full", maxW: grid ? wide : 920, px: pad, pt: narrow ? 14 : 20, pb: 40, shrink: false }, [
+    ui.col({ gap: narrow ? 20 : 26, w: "full", maxW: 920, px: pad, pt: narrow ? 14 : 20, pb: 40, shrink: false }, [
       top,
       pages,
-      s.issue && notice("issue", red, [say(s.issue, { grow: 1 })]),
-      s.saved && notice("saved", green, [say("Saved to " + s.saved, { grow: 1, selectable: true })]),
-      ...(s.item && d.selected ? [detail(d.selected)] : status ? [ask, approve, review()] : floorPage()),
+      ...told,
+      ...(s.item && d.selected ? [detail(d.selected)] : [ask, approve, review()]),
     ]),
   ])
 }

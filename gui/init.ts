@@ -7,7 +7,7 @@ export default plugin.defineWindow(ctx => {
   const system = ctx.GetService("System"), browser = ctx.GetService("Browser")
   const owner = system.RandomId(), changed = ctx.CreateSignal(), input = ctx.CreateEditor(""), reply = ctx.CreateEditor(""), search = ctx.CreateEditor("")
   const pictures: Record<string, ImageId | null> = {}
-  const fresh = () => ({ page: "floor", tab: "backlog", agent: null, seat: 1, item: null, picked: [], issue: "" })
+  const fresh = () => ({ page: "floor", tab: "backlog", drawer: null, view: null, spots: {}, grab: null, agent: null, seat: 1, item: null, picked: [], issue: "" })
   let state: any = fresh(), data: any = null, dir = "", skew = 0, busy = false, opened = 0
   let request = "", tab: BrowserTab | null = null
   async function send(directory: string, action: string, extra: any = {}) {
@@ -37,9 +37,9 @@ export default plugin.defineWindow(ctx => {
   async function act(name: string, x?: any) {
     const at = where()
     if (!at) return
-    if (["tab", "agent", "seat", "item", "page", "result", "who", "attempt", "full", "picked"].includes(name)) {
+    if (["tab", "agent", "seat", "item", "page", "result", "who", "attempt", "full", "picked", "drawer", "view", "spots", "grab"].includes(name)) {
       if (name === "item" && x !== state.item) reply.SetText("")
-      state = { ...state, [name]: x, ...(name === "page" ? { item: null } : name === "seat" ? { agent: null } : {}), ...(name === "item" || name === "page" ? { attempt: undefined, full: undefined, saved: "" } : name === "attempt" ? { full: undefined } : {}) }
+      state = { ...state, [name]: x ?? (name === "spots" ? {} : null), ...(name === "tab" ? { drawer: "work" } : name === "agent" && x ? { drawer: "agents" } : {}), ...(name === "page" ? { item: null } : name === "seat" ? { agent: null } : {}), ...(name === "item" || name === "page" ? { attempt: undefined, full: undefined, saved: "" } : name === "attempt" ? { full: undefined } : {}) }
       changed.Fire()
       if (name === "seat" || state.item && ["item", "attempt", "full"].includes(name)) void refresh()
       return

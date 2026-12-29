@@ -8,6 +8,7 @@ function style(p={}){
   // Children paint in order, as they do natively.
   if(!p.pin)s.position='relative'
   if(p.pin){s.position='absolute';s.pointerEvents='none';for(const k in p.pin)s[k]=px(p.pin[k])}
+  if(p.cursor)s.cursor=p.cursor
   if(p.color)s.color=color(p.color)
   if(p.enter)s.animation='enter .35s ease-out'
   const [kind,sec,a]=(p.loop||'').split(':')
@@ -15,6 +16,8 @@ function style(p={}){
   return s
 }
 const el=(tag,p,s,children=[])=>{
+  // Only decoration lets the pointer through.
+  if(p?.pin&&(children.length||p.onPress||p.onPointerDown))s.pointerEvents='auto'
   const n=document.createElement(tag);n.key=p?.key
   for(const k in s)if(s[k]!==undefined)k[0]==='-'?n.style.setProperty(k,s[k]):n.style[k]=s[k]
   if(p?.help)n.title=p.help
@@ -32,6 +35,8 @@ const ui={row:box('row'),col:box('col'),box:box('col'),spacer:p=>el('div',p,styl
   text:(t,p={})=>{const n=el('div',p,{fontSize:px(p.size||13),fontWeight:{medium:500,semibold:600,bold:700}[p.weight]||400,letterSpacing:px(p.tracking),lineHeight:p.lineHeight?px(p.lineHeight):'1.35',fontVariantNumeric:p.tabular?'tabular-nums':undefined,...style(p),...(p.noWrap||p.truncate?{whiteSpace:'pre',overflow:p.truncate?'hidden':undefined,textOverflow:p.truncate?'ellipsis':undefined}:{}),...(p.maxLines?{display:'-webkit-box',webkitBoxOrient:'vertical',webkitLineClamp:String(p.maxLines),overflow:'hidden'}:{})},[t]);n.className='t'+(p.mono?' mono':'');return n},
   // Lines and boxes only, with dashes.
   canvas:(p={})=>{const n=el('div',p,{...style(p),lineHeight:0}),of=o=>'style="fill:none;stroke:'+color(o.color||o.stroke)+'" stroke-width="'+(o.width||o.strokeWidth||1)+'" stroke-linecap="'+(o.cap||'butt')+'" stroke-dasharray="'+(o.dash||[]).join(' ')+'"';n.innerHTML='<svg width="'+p.w+'" height="'+p.h+'" aria-hidden="true">'+p.shapes.map(o=>o.kind==='line'?'<path d="M'+o.from+'L'+o.to+'" '+of(o)+'/>':'<rect x="'+o.rect[0]+'" y="'+o.rect[1]+'" width="'+o.rect[2]+'" height="'+o.rect[3]+'" rx="'+o.radius+'" '+of(o)+'/>').join('')+'</svg>';return n},
+  // Pointer positions are measured from the surface, as they are natively.
+  surface:p=>{const n=el('div',p,{...style(p),touchAction:'none'});n.surface=p;return n},
   icon:(name,p={})=>{const n=el('div',p,{...style(p),width:px(p.size||16),height:px(p.size||16),lineHeight:0,flexShrink:0});n.innerHTML=icons.get(name)||'';if(!icons.has(name)){icons.set(name,'');fetch('/icons/'+name+'.svg').then(r=>r.text()).then(t=>{icons.set(name,t);draw()})}return n},
   button:p=>{const n=el('button',p,style(p),[p.text]);n.className='b '+(p.variant||'');n.disabled=!!p.disabled;n.press=p.onPress;return n},
   checkbox:p=>{const n=el('button',p,style(p),p.checked?[ui.icon('sf-check',{size:13})]:[]);n.className='c';n.setAttribute('role','checkbox');n.setAttribute('aria-checked',String(p.checked));n.setAttribute('aria-label',p.label);n.disabled=!!p.disabled;n.press=()=>p.onChange({checked:!p.checked});return n},
@@ -45,14 +50,14 @@ function morph(a,b){
   if(a.style.cssText!==b.style.cssText)a.style.cssText=b.style.cssText
   for(const x of [...a.attributes])if(x.name!=='style'&&!b.hasAttribute(x.name))a.removeAttribute(x.name)
   for(const x of b.attributes)if(x.name!=='style'&&a.getAttribute(x.name)!==x.value)a.setAttribute(x.name,x.value)
-  a.press=b.press;a.stick=b.stick
+  a.press=b.press;a.surface=b.surface;a.stick=b.stick
   if(a.firstElementChild?.tagName==='svg'||b.firstElementChild?.tagName==='svg'){if(a.innerHTML!==b.innerHTML)a.innerHTML=b.innerHTML;return}
   const next=[...b.childNodes],old=[...a.childNodes]
   next.forEach((n,i)=>old[i]?morph(old[i],n):a.append(n));old.slice(next.length).forEach(n=>n.remove())
   if(b.stick&&low)a.scrollTop=a.scrollHeight
 }
 const app=document.getElementById('app'),q=new URLSearchParams(location.search)
-let data,state={page:q.get('page')||'floor',tab:'backlog',agent:q.get('agent')||null,seat:Number(q.get('session'))||1,item:Number(q.get('item'))||null,picked:[]},current,busy
+let data,state={page:q.get('page')||'floor',tab:'backlog',agent:q.get('agent')||null,seat:Number(q.get('session'))||1,item:Number(q.get('item'))||null,picked:[],drawer:q.get('drawer')||null,view:null,spots:{},grab:null},current,busy
 const input=document.createElement('input');input.className='f';input.placeholder='Describe a feature, a bug or something to check';input.setAttribute('aria-label','New backlog item');input.onkeydown=e=>{if(e.key==='Enter')act('add')}
 const reply=document.createElement('input');reply.className='f';reply.placeholder='Or write your own answer';reply.setAttribute('aria-label','Your answer');reply.onkeydown=e=>{if(e.key==='Enter'&&state.item)act('answer',state.item)}
 const search=document.createElement('input');search.className='f';search.type='search';search.placeholder='Search what was done';search.setAttribute('aria-label','Search what was done');search.oninput=()=>{state.query=search.value;draw()}
@@ -68,9 +73,11 @@ function draw(){
 }
 async function act(name,x){
   try{
-    if(['tab','agent','seat','item','page','result','who','attempt','full','picked'].includes(name)){
+    if(['tab','agent','seat','item','page','result','who','attempt','full','picked','drawer','view','spots','grab'].includes(name)){
       if(name==='item'&&x!==state.item)reply.value=''
-      state[name]=x
+      state[name]=x??(name==='spots'?{}:null)
+      if(name==='tab')state.drawer='work'
+      if(name==='agent'&&x)state.drawer='agents'
       if(['item','page'].includes(name)){if(name==='page')state.item=null;state.attempt=state.full=undefined}
       if(name==='attempt')state.full=undefined
       if(name==='seat'){state.agent=null;await fetched()}
@@ -111,6 +118,13 @@ async function refresh(){
 }
 export function start(){
   document.addEventListener('click',e=>{let n=e.target;while(n&&n!==document){if(n.press&&!n.disabled){e.stopPropagation();n.press({});return}n=n.parentNode}})
+  const at=(n,e)=>{const r=n.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top,width:r.width,height:r.height,button:['left','middle','right'][e.button]||'none',buttons:e.buttons,shift:e.shiftKey,ctrl:e.ctrlKey,alt:e.altKey,meta:e.metaKey,mod:e.metaKey||e.ctrlKey}}
+  let held
+  document.addEventListener('pointerdown',e=>{if(e.target.surface){held=e.target;held.setPointerCapture(e.pointerId);held.surface.onPointerDown?.(at(held,e))}})
+  document.addEventListener('pointermove',e=>{if(held)held.surface.onPointerMove?.(at(held,e))})
+  for(const end of ['pointerup','pointercancel'])document.addEventListener(end,e=>{if(held){held.surface.onPointerUp?.(at(held,e));held=null}})
+  // Scrolling works over the cards too, but not in a list that scrolls itself.
+  document.addEventListener('wheel',e=>{for(let n=e.target;n&&n!==app;n=n.parentNode){const s=[n,...n.children].find(x=>x.surface?.onScroll);if(s){e.preventDefault();s.surface.onScroll({...at(s,e),dx:e.deltaX,dy:e.deltaY});return}}},{passive:false})
   addEventListener('resize',draw);refresh();setInterval(refresh,1000);setInterval(draw,500)
   ;(async function live(){try{const r=(await fetch('/live',{headers:{'X-QA':window.KEY}})).body.getReader();while(!(await r.read()).done);}catch{}setTimeout(live,2500)})()
 }

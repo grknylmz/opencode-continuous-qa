@@ -41,13 +41,13 @@ Then restart Desktop and approve the panel under **Settings > Extensions > Plugi
 
 The factory uses the model of the session where you start it. If that model is not known yet, it asks you in the chat.
 
-The **Software Factory** panel shows the production line, each agent with its own live log, and the backlog. Select an agent to read its log or open its session. Select an item for its acceptance criteria, screenshots before and after, and the changed code. Without the panel, the same progress streams into the chat.
+The **Software Factory** panel is a canvas with a card for every session: its item, the agent at work, the latest events, and the steps before and after. Drag the canvas or scroll to move around, hold Command and scroll to zoom, and drag the dots on a card to place it. **Tidy up** and **Fit everything** put it back. **Work** opens the backlog and **Agents** each agent with its own live log. Select an agent to read its log or open its session. Select an item for its acceptance criteria, screenshots before and after, and the changed code. Without the panel, the same progress streams into the chat.
 
 ### Parallel sessions
 
-The factory normally builds one item at a time. `/factory-sessions 2`, or **Parallel sessions** in the panel, lets several sessions work on the same goal, each on an item of its own. Select a session in the panel to see its agents. You can change the number at any time. A session that is no longer wanted finishes and ships its item first.
+The factory normally builds one item at a time. `/factory-sessions 2`, or **+** on the canvas, lets several sessions work on the same goal, each on an item of its own. Select a session in the panel to see its agents. You can change the number at any time. A session that is no longer wanted finishes and ships its item first.
 
-To choose what is built at the same time, tick items under **Next up** in the panel or on the page and select **Build in parallel**. They go to the front of the backlog, and the number of sessions rises to match, up to 3. Further items follow as sessions become free. The number stays until you change it.
+To choose what is built at the same time, tick items under **Work** in the panel or on the page and select **Build in parallel**. They go to the front of the backlog, and the number of sessions rises to match, up to 3. Further items follow as sessions become free. The number stays until you change it.
 
 - Each session has its own branch, worktree and app server. They share the backlog, the saved tests and the records.
 - Items that touch the same files, or that build on work another session has not shipped yet, wait. The item says what it waits for. A check does not wait for work in progress, and nothing waits for it, until it finds a defect to repair.

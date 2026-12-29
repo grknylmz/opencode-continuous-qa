@@ -188,6 +188,7 @@ test('the panel and /factory-status show questions with answers, and what was se
   const page=await browser.newPage({viewport:{width:1000,height:1100}});await page.goto(panel.url)
   const shot=async name=>{if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/'+name+'.png'})}
   await page.getByText('2 questions for you').waitFor();await shot('floor')
+  await page.getByText('Work',{exact:true}).click()
   await page.getByText('Set aside',{exact:true}).click();await page.getByText('It needs a paid account').waitFor();await page.getByRole('button',{name:'Retry'}).waitFor();await shot('aside')
   await page.getByText('Needs you',{exact:true}).click();assert.equal(await page.getByRole('button',{name:'Retry'}).count(),0)
   await page.getByText('Drafts',{exact:true}).click();await page.getByText('Recommended').waitFor();await shot('question')
