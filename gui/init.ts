@@ -121,7 +121,11 @@ export default plugin.defineWindow(ctx => {
       await send(directory, "pick", { session: at?.id, model: m.providerId + "/" + m.modelId + (m.variant ? "#" + m.variant : "") })
     } catch { /* The next report follows in two seconds. */ }
   }
-  composer.Submitted.Connect(() => { void reportModel() })
+  composer.Submitted.Connect(() => {
+    void reportModel()
+    // It may be /factory-status, which opens the panel. Look at once instead of at the next beat.
+    for (const ms of [100, 300, 700, 1500]) setTimeout(() => { void refresh() }, ms)
+  })
   sessions.RoutedChanged.Connect(() => { void reportModel(); void refresh() })
   let beat = 0
   setInterval(() => {

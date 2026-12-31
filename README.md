@@ -36,7 +36,7 @@ Then restart Desktop and approve the panel under **Settings > Extensions > Plugi
 | `/factory` | Resume a paused run, or follow a running one in this chat. |
 | `/factory-add <item>` | Put a feature, bug or check at the top of the backlog. |
 | `/factory-sessions <1 to 3>` | How many sessions build at the same time. See [Parallel sessions](#parallel-sessions). |
-| `/factory-status` | What is in production, shipped, waiting for you or blocked. Also opens the **Status** page in the panel. |
+| `/factory-status` | Opens the **Status** page in the panel right away, and says in the chat what is in production, shipped, waiting for you or blocked. |
 | `/factory-stop` | Stop. The backlog and all work are kept. |
 
 The factory uses the model of the session where you start it. If that model is not known yet, it asks you in the chat.
