@@ -1,3 +1,4 @@
+import {execFile} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {control,home,inspect} from './state.mjs'
 import {asking,load,stuck} from './backlog.mjs'
@@ -48,6 +49,17 @@ export function parseModel(text){
   const m=/^([^/#\s]+)\/([^#\s]+)(?:#([^#\s]+))?$/.exec(String(text||'').trim())
   if(!m)throw Error('Write the model as provider/model')
   return {providerID:m[1],id:m[2],...(m[3]?{variant:m[3]}:{})}
+}
+// OpenCode before 2.6 has forms on its server but does not give them to plugins.
+export function serverForms(cli,cwd){
+  const call=(...args)=>new Promise((resolve,reject)=>execFile(cli,['api',...args],{cwd,timeout:20000},(error,out,err)=>{
+    if(error)return reject(Error('OpenCode could not ask in the chat. '+(String(err||out).trim().slice(0,200)||error.message)))
+    try{resolve(JSON.parse(out).data)}catch{reject(Error('OpenCode gave no usable answer to a form request'))}
+  }))
+  return {
+    create:({sessionID,...form})=>call('post','/api/session/'+sessionID+'/form','--data',JSON.stringify(form)),
+    get:({sessionID,formID})=>call('get','/api/session/'+sessionID+'/form/'+formID)
+  }
 }
 // Desktop stores a picked model on the session only with its first normal
 // prompt. Until then only the window knows it, so each window reports it here.

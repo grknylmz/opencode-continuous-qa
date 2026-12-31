@@ -46,3 +46,13 @@ test('a model picked in the window is found before the session stores it, and no
   assert.deepEqual(parseModel('x/y/z#low'),{providerID:'x',id:'y/z',variant:'low'});assert.equal(modelRef(parseModel('x/y/z#low')),'x/y/z#low')
   assert.throws(()=>parseModel('nope'),/provider/)
 })
+
+test('the model question works on an OpenCode that gives plugins no forms',async t=>{
+  const {serverForms}=await import('../team.mjs')
+  const tmp=fs.mkdtempSync(os.tmpdir()+'/ocqa-form-'),cli=tmp+'/cli';t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}))
+  fs.writeFileSync(cli,'#!'+process.execPath+'\nconsole.log(JSON.stringify({data:{id:"frm_1",args:process.argv.slice(2)}}))\n',{mode:0o755})
+  const forms=serverForms(cli,tmp),made=await forms.create({sessionID:'ses_1',title:'Which?',fields:[]})
+  assert.equal(made.id,'frm_1');assert.deepEqual(made.args,['api','post','/api/session/ses_1/form','--data','{"title":"Which?","fields":[]}'])
+  assert.deepEqual((await forms.get({sessionID:'ses_1',formID:'frm_1'})).args,['api','get','/api/session/ses_1/form/frm_1'])
+  fs.writeFileSync(cli,'#!/bin/sh\necho "HTTP 404" >&2\nexit 1\n');await assert.rejects(forms.create({sessionID:'x'}),/could not ask in the chat. HTTP 404/)
+})

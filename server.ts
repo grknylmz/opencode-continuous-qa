@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import {attach,due,watchCommand} from './feed.mjs'
 import {control,engine,home,inspect,pulseAll,read} from './state.mjs'
-import {createPicks,describeTeam,modelRef,parseModel,startTeam} from './team.mjs'
+import {createPicks,describeTeam,modelRef,parseModel,serverForms,startTeam} from './team.mjs'
 import {dashboard} from './dashboard.mjs'
 import {add,request} from './backlog.mjs'
 import {exported,live,shot,snapshot,watched} from './floor.mjs'
@@ -90,10 +90,11 @@ export default Plugin.define({
       const refs=[...new Set<string>([...(recent?.data||[]).filter((x:any)=>x.model&&!x.agent?.startsWith('factory-')).map((x:any)=>modelRef(x.model)),...usable.map(modelRef)])]
         .filter(r=>{const m=parseModel(r);return usable.some(x=>x.providerID===m.providerID&&x.id===m.id)})
       if(!refs.length)throw Error('No model that can read images is available')
-      const form=await ctx.session.form.create({sessionID,title:'Which model should the factory use?',fields:[{key:'model',type:'string',title:'Model',description:'Recently used models come first. You can also type provider/model#effort.',required:true,custom:true,options:refs.map(r=>({value:r,label:r}))}]})
-      for(let i=0;i<1800;i++){
+      const forms:any=ctx.session.form??serverForms(read(engine+'/runtime.json').cli,engine)
+      const form=await forms.create({sessionID,title:'Which model should the factory use?',fields:[{key:'model',type:'string',title:'Model',description:'Recently used models come first. You can also type provider/model#effort.',required:true,custom:true,options:refs.map(r=>({value:r,label:r}))}]})
+      for(const end=Date.now()+1800000;Date.now()<end;){
         await new Promise(r=>setTimeout(r,1000))
-        const {state}:any=await ctx.session.form.get({sessionID,formID:form.id})
+        const {state}:any=await forms.get({sessionID,formID:form.id})
         if(state.status==='cancelled')return
         if(state.status!=='answered')continue
         const m=parseModel(state.answer.model),ref=await checked(m)
